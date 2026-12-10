@@ -11,7 +11,7 @@ const env = (k: string): string | null => {
 export const config = {
   port: Number(env("PORT") ?? 3000),
   geminiKey: env("GEMINI_API_KEY"),
-  geminiModel: env("GEMINI_MODEL") ?? "gemini-3.5-flash",
+  geminiModel: env("GEMINI_MODEL") ?? "gemini-flash-lite-latest",
   anthropicKey: env("ANTHROPIC_API_KEY"),
   anthropicModel: env("ANTHROPIC_MODEL") ?? "claude-opus-5-5",
   openaiKey: env("OPENAI_API_KEY"),

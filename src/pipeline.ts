@@ -1,39 +1,28 @@
 import { config, llmProvider, todayIST } from "./config.js";
 import { HttpError } from "./http.js";
+import { score } from "./rank.js";
+import { applyVision, decide, LABEL_EMOJI, LABEL_NAME } from "./rules.js";
 import { searchCommons } from "./sources/commons.js";
+import { searchExa } from "./sources/exa.js";
 import { searchOpenverse } from "./sources/openverse.js";
+import { searchYouTube } from "./sources/youtube.js";
 import type { Run } from "./trace.js";
-import type { Candidate, QuerySpec, SourceHealth, SourceStatus, Understanding } from "./types.js";
+import type { Candidate, Decision, Evidence, LlmStats, QuerySpec, ReasonCode, SourceHealth, SourceStatus, StepState, Understanding } from "./types.js";
 import { understand } from "./understand.js";
+import { visionCheck } from "./vision.js";
 
 export const DISCLAIMER = "Rights labels are indicative, not legal advice. A human editor reviews every visual before publishing.";
-
-export interface AssetsResult {
-  schema_version: "1.0";
-  level: 1;
-  run_id: string;
-  generated_at: string;
-  story: { summary: string; what: string | null; where: string | null; when: string | null; language: string; language_code: string; people: string[]; orgs: string[] };
-  script_lines: Understanding["lines"];
-  queries: { incident: QuerySpec[]; context: QuerySpec[] };
-  visuals: VisualOut[];
-  rejected: never[]; // rule engine ships in Level 2; nothing is rejected (or labelled) yet
-  sources: SourceHealth[];
-  candidates_found: number;
-  notes: string[];
-  disclaimer: string;
-  run: { total_ms: number | null; llm: Run["llm"]; steps: Run["steps"] };
-}
 
 export interface VisualOut {
   id: string;
   kind: Candidate["kind"];
   track: Candidate["track"];
-  label: null; // Level 2 fills this; Level 1 never pretends
-  label_status: "pending_rights_engine";
-  use_mode: null;
+  label: "green" | "blue" | "yellow";
+  label_name: string;
+  use_mode: "download" | "link_only";
   title: string;
   description: string | null;
+  ai_description: string | null;
   preview_url: string | null;
   media_url: string | null;
   source_url: string;
@@ -42,13 +31,55 @@ export interface VisualOut {
   posted_at: string | null;
   posted_at_basis: Candidate["posted_at_basis"];
   licence_raw: string | null;
-  licence_url: string | null;
-  credit_line: null;
+  credit_line: string;
+  reason: string;
+  rule: string;
   script_line_id: number | null;
-  found_via: Candidate["found_via"];
-  approved_by: null;
-  approved_at: null;
+  rank: number;
+  scores: NonNullable<Candidate["scores"]>;
+  planted: boolean;
+  approved_by: string | null;
+  approved_at: string | null;
   trace: Candidate["trace"];
+}
+export interface RejectedOut {
+  id: string;
+  title: string;
+  source_url: string;
+  preview_url: string | null;
+  platform: string;
+  owner: string | null;
+  reason_code: ReasonCode;
+  explanation: string;
+  planted: boolean;
+  trace: Candidate["trace"];
+}
+export interface Stats {
+  candidates_found: number; // raw, before dedupe
+  unique: number;
+  kept: number; // ready + needs review
+  ready: number;
+  needs_review: number;
+  rejected: number;
+  rejected_by_reason: Partial<Record<ReasonCode, number>>;
+  safe_pct: number; // % of the kept list that is green or blue
+  incident_ready: number;
+}
+export interface AssetsResult {
+  schema_version: "1.0";
+  run_id: string;
+  generated_at: string;
+  story: { summary: string; what: string | null; where: string | null; when: string | null; incident_date: string | null; incident_date_assumed: boolean; language: string; language_code: string; people: string[]; orgs: string[] };
+  script_lines: Understanding["lines"];
+  queries: { incident: QuerySpec[]; context: QuerySpec[] };
+  visuals: VisualOut[];
+  rejected: RejectedOut[];
+  evidence: Evidence[];
+  sources: SourceHealth[];
+  stats: Stats;
+  notes: string[];
+  disclaimer: string;
+  run: { total_ms: number | null; llm: LlmStats; steps: StepState[] };
 }
 
 const statusOf = (e: unknown): { status: SourceStatus; note: string } => {
@@ -78,7 +109,7 @@ function withBroadening(fn: Searcher): Searcher {
 }
 
 /** Run one source over several queries in parallel; fold the outcome into a single health chip. */
-async function runSource(run: Run, name: string, fn: Searcher, queries: QuerySpec[]): Promise<Candidate[][]> {
+async function runSource(run: Run, name: string, track: SourceHealth["track"], fn: Searcher, queries: QuerySpec[]): Promise<Candidate[][]> {
   const t0 = Date.now();
   const settled = await Promise.allSettled(queries.map((q) => fn(q)));
   const ok = settled.filter((s): s is PromiseFulfilledResult<Awaited<ReturnType<Searcher>>> => s.status === "fulfilled");
@@ -90,52 +121,105 @@ async function runSource(run: Run, name: string, fn: Searcher, queries: QuerySpe
   let health: SourceHealth;
   if (ok.length === 0) {
     const { status, note } = statusOf(bad[0]?.reason);
-    health = { name, track: "context", status, count: 0, ms, note };
+    health = { name, track, status, count: 0, ms, note };
   } else {
-    health = {
-      name,
-      track: "context",
-      status: "ok",
-      count,
-      ms,
-      note: bad.length ? `${bad.length}/${queries.length} queries failed (${statusOf(bad[0]?.reason).note})` : cached ? "served from 10-min cache" : null,
-      cached,
-    };
+    health = { name, track, status: "ok", count, ms, note: bad.length ? `${bad.length}/${queries.length} queries failed (${statusOf(bad[0]?.reason).note})` : cached ? "served from 10-min cache" : null, cached };
   }
   run.addSource(health);
   return lists;
 }
 
-function skipped(run: Run, name: string, track: SourceHealth["track"], note: string): void {
-  run.addSource({ name, track, status: "skipped", count: 0, ms: 0, note });
+/** Dedupe key. The query string is part of identity (Commons pages are /w/index.php?curid=N); only tracking params are dropped. */
+export const normUrl = (u: string): string => {
+  try {
+    const x = new URL(u);
+    [...x.searchParams.keys()].filter((k) => /^(utm_|fbclid|gclid|igshid|ref$)/i.test(k)).forEach((k) => x.searchParams.delete(k));
+    x.searchParams.sort();
+    return (x.hostname.replace(/^www\./, "") + x.pathname.replace(/\/+$/, "") + x.search).toLowerCase();
+  } catch {
+    return u.toLowerCase();
+  }
+};
+const now = (run: Run) => Date.now() - run.startedAt;
+
+/** A clearly-labelled TEST item (never real) so the demo can show OLD_EVENT rejection on demand. */
+function plantedOldImage(story: Understanding, incidentDate: string): Candidate {
+  const d = new Date(`${incidentDate}T00:00:00+05:30`);
+  d.setFullYear(d.getFullYear() - 3);
+  return {
+    id: "planted_old_1",
+    kind: "image",
+    track: "incident",
+    preview_url: null,
+    media_url: null,
+    source_url: "https://example.org/planted-test-item",
+    platform: "PLANTED TEST ITEM",
+    owner: "Test Photographer",
+    posted_at: d.toISOString(),
+    posted_at_basis: "published",
+    licence_raw: "CC BY 4.0",
+    licence_url: null,
+    title: `[TEST] Photo of an older fire${story.where ? ` near ${story.where}` : ""}, reposted as if new`,
+    description: "Synthetic test item planted by the demo toggle. It is not a real photo.",
+    width: null,
+    height: null,
+    found_via: { source: "Demo plant", query: "(planted)", line_id: 1 },
+    script_line_id: 1,
+    trace: [{ t: 0, step: "search", msg: "PLANTED TEST ITEM injected by the demo toggle to prove old images are caught" }],
+    planted: true,
+  };
 }
 
-const normUrl = (u: string) => u.replace(/^https?:\/\//, "").replace(/[?#].*$/, "").replace(/\/+$/, "").toLowerCase();
-
-export async function runPipeline(run: Run, input: { script: string; language?: string; max_items: number }): Promise<AssetsResult> {
+export async function runPipeline(run: Run, input: { script: string; language?: string; max_items: number; plant_old?: boolean }): Promise<AssetsResult> {
   if (!llmProvider()) throw new Error("No LLM key configured. Add GEMINI_API_KEY (or ANTHROPIC_API_KEY) to .env");
 
-  // 1. Understand
+  // 1. UNDERSTAND
   const story = await run.step("understand", () => understand(run, input.script, input.language));
+  const incidentDateAssumed = !story.incident_date;
+  const incidentDate = story.incident_date ?? todayIST();
+  if (incidentDateAssumed) run.event("understand", `script gave no resolvable incident date; assuming today (${incidentDate} IST)`);
 
-  // 2. Search (both tracks in parallel; failed sources are skipped and shown as skipped, never mocked)
-  const contextQs = story.context_queries.slice(0, 3); // Level 1: keep anonymous API quotas safe
+  // 2. SEARCH (both tracks in parallel; a failed source is skipped and shown, never mocked)
+  const evidence: Evidence[] = [];
   const lists = await run.step("search", async () => {
-    // Incident-track sources (Exa, YouTube) arrive in Level 2. Be explicit about why they are absent.
-    skipped(run, "Exa", "incident", config.exaKey ? "key present; connector ships in Level 2" : "skipped: no EXA_API_KEY");
-    skipped(run, "YouTube (CC)", "incident", config.youtubeKey ? "key present; connector ships in Level 2" : "skipped: no YOUTUBE_API_KEY");
-    const [ov, wc] = await Promise.all([
-      runSource(run, "Openverse", withBroadening(searchOpenverse), contextQs),
-      runSource(run, "Wikimedia Commons", withBroadening(searchCommons), contextQs),
-    ]);
-    return [...ov, ...wc];
+    const ctxQs = story.context_queries.slice(0, 3);
+    const jobs: Promise<Candidate[][]>[] = [
+      runSource(run, "Openverse", "context", withBroadening(searchOpenverse), ctxQs),
+      runSource(run, "Wikimedia Commons", "context", withBroadening(searchCommons), ctxQs),
+    ];
+    if (config.exaKey) {
+      jobs.push(
+        (async () => {
+          const t0 = Date.now();
+          try {
+            const r = await searchExa(story);
+            evidence.push(...r.evidence);
+            run.addSource({ name: "Exa", track: "incident", status: "ok", count: r.cands.length, ms: Date.now() - t0, note: `${r.evidence.length} same-day articles kept as evidence only` });
+            return [r.cands];
+          } catch (e) {
+            const { status, note } = statusOf(e);
+            run.addSource({ name: "Exa", track: "incident", status, count: 0, ms: Date.now() - t0, note });
+            return [];
+          }
+        })(),
+      );
+    } else run.addSource({ name: "Exa", track: "incident", status: "skipped", count: 0, ms: 0, note: "skipped: no EXA_API_KEY" });
+    if (config.youtubeKey) {
+      const inc = story.incident_queries.slice(0, 2);
+      const ctx = story.context_queries.slice(0, 1);
+      jobs.push(
+        runSource(run, "YouTube (CC)", "incident", (q) => searchYouTube(q, "incident"), inc),
+        runSource(run, "YouTube (CC) context", "context", (q) => searchYouTube(q, "context"), ctx),
+      );
+    } else run.addSource({ name: "YouTube (CC)", track: "incident", status: "skipped", count: 0, ms: 0, note: "skipped: no YOUTUBE_API_KEY" });
+    return (await Promise.all(jobs)).flat();
   });
 
-  // 3. Normalise + dedupe (by landing page, then by preview image). Interleave so no single query floods the list.
+  // 3. NORMALISE + DEDUPE (landing page, then preview image). Interleave so no single query floods the list.
   const seen = new Map<string, Candidate>();
-  const ordered: Candidate[] = [];
+  const unique: Candidate[] = [];
+  const dupes: { dup: Candidate; of: Candidate }[] = [];
   const maxLen = Math.max(0, ...lists.map((l) => l.length));
-  let dupes = 0;
   for (let i = 0; i < maxLen; i++) {
     for (const l of lists) {
       const c = l[i];
@@ -143,91 +227,154 @@ export async function runPipeline(run: Run, input: { script: string; language?: 
       const keys = [normUrl(c.source_url), c.preview_url ? normUrl(c.preview_url) : ""].filter(Boolean);
       const hit = keys.map((k) => seen.get(k)).find(Boolean);
       if (hit) {
-        dupes++;
-        hit.trace.push({ t: Date.now() - run.startedAt, step: "search", msg: `also found via ${c.found_via.source} for "${c.found_via.query}" (duplicate merged)` });
+        dupes.push({ dup: c, of: hit });
+        hit.trace.push({ t: now(run), step: "search", msg: `also found via ${c.found_via.source} for "${c.found_via.query}" (duplicate merged)` });
         continue;
       }
       keys.forEach((k) => seen.set(k, c));
-      c.trace.push({
-        t: Date.now() - run.startedAt,
-        step: "search",
-        msg: `found via ${c.found_via.source} for query "${c.found_via.query}"${c.found_via.line_id ? ` (script line ${c.found_via.line_id})` : ""}`,
-      });
-      c.trace.push({
-        t: Date.now() - run.startedAt,
-        step: "search",
-        msg: `source reported licence: ${c.licence_raw ? `"${c.licence_raw}"` : "none"}; owner: ${c.owner ? `"${c.owner}"` : "unknown"}; date: ${c.posted_at ?? "unknown"}`,
-      });
-      c.trace.push({ t: Date.now() - run.startedAt, step: "rights", msg: "rights engine not built yet (Level 2): this visual is NOT labelled and must not be used as-is" });
-      ordered.push(c);
+      c.trace.unshift({ t: now(run), step: "search", msg: `found via ${c.found_via.source} for "${c.found_via.query}"${c.found_via.line_id ? ` (script line ${c.found_via.line_id})` : ""}` });
+      c.trace.push({ t: now(run), step: "search", msg: `source reported → licence: ${c.licence_raw ? `"${c.licence_raw}"` : "none"} · owner: ${c.owner ? `"${c.owner}"` : "unknown"} · date: ${c.posted_at ?? "unknown"}` });
+      unique.push(c);
     }
   }
-  run.event("search", `${ordered.length + dupes} raw candidates → ${ordered.length} unique (${dupes} duplicates merged)`);
+  if (input.plant_old) unique.push(plantedOldImage(story, incidentDate));
+  const rawCount = unique.length + dupes.length;
+  run.event("search", `${rawCount} raw candidates → ${unique.length} unique (${dupes.length} duplicates merged)${input.plant_old ? " · includes 1 planted test item" : ""}`);
 
-  // 4-5. Rights check + verify arrive in Levels 2/3: say so on the stepper instead of faking progress.
-  run.skipStep("rights", "Level 2: rule engine not built yet");
-  run.skipStep("verify", "Level 3: date + vision checks not built yet");
+  // 4. RIGHTS CHECK: deterministic rule engine. Only this step can create a label.
+  await run.step("rights", async () => {
+    for (const c of unique) {
+      const d = decide(c, { incidentDate, incidentDateAssumed });
+      c.decision = d;
+      c.trace.push({
+        t: now(run),
+        step: "rights",
+        msg: d.reject ? `rule ${d.rule} → REJECTED ${d.reject}: ${d.reason}` : `rule ${d.rule} → ${LABEL_EMOJI[d.label!]} ${LABEL_NAME[d.label!]}: ${d.reason}`,
+      });
+      c.scores = score(c, story);
+    }
+  });
 
-  // 7. Output
+  // 5. VERIFY: vision on the top 5 surviving images only. It can only downgrade or reject.
+  await run.step("verify", async () => {
+    const top = unique
+      .filter((c) => c.kind === "image" && !c.decision!.reject && !c.planted)
+      .sort((a, b) => b.scores!.rank - a.scores!.rank)
+      .slice(0, 5);
+    run.event("verify", `vision check on top ${top.length} images (of ${unique.filter((c) => c.kind === "image" && !c.decision!.reject).length} surviving images)`);
+    const results = await Promise.all(top.map((c) => visionCheck(run, c, story)));
+    top.forEach((c, i) => {
+      const { v, why } = results[i]!;
+      if (!v) {
+        c.vision_note = why;
+        c.trace.push({ t: now(run), step: "verify", msg: `vision check could not run (${why}); label unchanged and the editor must eyeball it` });
+        return;
+      }
+      c.vision = v;
+      const before = c.decision!;
+      const after: Decision = applyVision(c, before, v);
+      c.decision = after;
+      c.trace.push({
+        t: now(run),
+        step: "verify",
+        msg: after.reject
+          ? `vision: ${after.reason} → REJECTED ${after.reject}`
+          : `vision: relevance ${v.relevance.toFixed(2)}, clarity ${v.clarity}/5, ${v.watermark ? "watermark" : "no watermark"}, ${v.likely_ai ? "AI signals" : "no AI signals"}${after.label !== before.label ? ` → downgraded to ${LABEL_NAME[after.label!]}` : " → kept"}`,
+      });
+    });
+    // Weak text match + no vision evidence: not shown as usable. It stays visible in Rejected with the reason.
+    for (const c of unique) {
+      c.scores = score(c, story);
+      if (!c.decision!.reject && !c.vision && !c.planted && c.decision!.rule !== "R5" && c.scores.relevance < 0.15) {
+        c.decision = { label: null, reject: "UNRELATED", rule: "V0", reason: `Text match to the script is too weak (${c.scores.relevance.toFixed(2)}): neither the title nor the description reflects the query "${c.found_via.query}".`, use_mode: null, credit_line: null };
+        c.trace.push({ t: now(run), step: "verify", msg: `${c.decision.reason} → REJECTED UNRELATED` });
+      }
+    }
+  });
+
+  // 6-7. RANK + OUTPUT
   const result = await run.step("final", async (): Promise<AssetsResult> => {
-    const picked = ordered.slice(0, input.max_items);
-    const notes: string[] = [
-      "Level 1 (fetch only): visuals are NOT yet rights-labelled, rejected or ranked. Do not publish from this list.",
+    const kept = unique.filter((c) => !c.decision!.reject).sort((a, b) => b.scores!.rank - a.scores!.rank);
+    const rejected = unique.filter((c) => c.decision!.reject);
+    // Diversity: at most 3 visuals per owner so one photographer's burst of near-identical shots cannot fill the list.
+    const perOwner = new Map<string, number>();
+    const picked = kept.filter((c) => {
+      const k = (c.owner ?? c.id).toLowerCase();
+      const n = (perOwner.get(k) ?? 0) + 1;
+      perOwner.set(k, n);
+      return n <= 3;
+    }).slice(0, input.max_items);
+    picked.forEach((c, i) => c.trace.push({ t: now(run), step: "final", msg: `kept (rank ${i + 1} · score ${c.scores!.rank.toFixed(2)} = relevance ${c.scores!.relevance} ×50% + rights ${c.scores!.rights} ×30% + recency ${c.scores!.recency} ×10% + clarity ${c.scores!.clarity} ×10%)` }));
+    const byReason: Stats["rejected_by_reason"] = {};
+    for (const c of rejected) byReason[c.decision!.reject!] = (byReason[c.decision!.reject!] ?? 0) + 1;
+    if (dupes.length) byReason.DUPLICATE = dupes.length;
+    const ready = picked.filter((c) => c.decision!.label !== "yellow").length;
+    const rejectedOut: RejectedOut[] = [
+      ...rejected.map((c) => ({ id: c.id, title: c.title, source_url: c.source_url, preview_url: c.preview_url, platform: c.platform, owner: c.owner, reason_code: c.decision!.reject!, explanation: c.decision!.reason, planted: !!c.planted, trace: c.trace })),
+      ...dupes.slice(0, 20).map(({ dup, of }): RejectedOut => ({ id: dup.id, title: dup.title, source_url: dup.source_url, preview_url: dup.preview_url, platform: dup.platform, owner: dup.owner, reason_code: "DUPLICATE", explanation: `Same visual as ${of.id} (${of.title}); kept once.`, planted: false, trace: dup.trace })),
     ];
-    if (picked.length === 0) notes.push("No candidates were returned by any live source. See source health for why.");
+    const incidentReady = picked.filter((c) => c.track === "incident" && c.decision!.label !== "yellow").length;
+    const notes: string[] = [];
+    if (!incidentReady) notes.push("No openly licensed incident visuals exist yet. Showing official link-only sources + context visuals.");
+    if (config.exaKey && evidence.length === 0) notes.push("No same-day article found by Exa that corroborates this incident. Treat the story as unverified.");
+    if (!picked.length) notes.push("No usable visuals survived the rights check. See Rejected for why, and source health for missing sources.");
+    const stats: Stats = {
+      candidates_found: rawCount,
+      unique: unique.length,
+      kept: picked.length,
+      ready,
+      needs_review: picked.length - ready,
+      rejected: rejectedOut.length,
+      rejected_by_reason: byReason,
+      safe_pct: picked.length ? Math.round((ready / picked.length) * 100) : 0,
+      incident_ready: incidentReady,
+    };
     return {
       schema_version: "1.0",
-      level: 1,
       run_id: run.run_id,
       generated_at: new Date().toISOString(),
-      story: {
-        summary: story.summary_en,
-        what: story.what,
-        where: story.where,
-        when: story.when,
-        language: story.language,
-        language_code: story.language_code,
-        people: story.people,
-        orgs: story.orgs,
-      },
+      story: { summary: story.summary_en, what: story.what, where: story.where, when: story.when, incident_date: incidentDate, incident_date_assumed: incidentDateAssumed, language: story.language, language_code: story.language_code, people: story.people, orgs: story.orgs },
       script_lines: story.lines,
       queries: { incident: story.incident_queries, context: story.context_queries },
-      visuals: picked.map(
-        (c): VisualOut => ({
-          id: c.id,
-          kind: c.kind,
-          track: c.track,
-          label: null,
-          label_status: "pending_rights_engine",
-          use_mode: null,
-          title: c.title,
-          description: c.description,
-          preview_url: c.preview_url,
-          media_url: c.media_url,
-          source_url: c.source_url,
-          platform: c.platform,
-          owner: c.owner,
-          posted_at: c.posted_at,
-          posted_at_basis: c.posted_at_basis,
-          licence_raw: c.licence_raw,
-          licence_url: c.licence_url,
-          credit_line: null,
-          script_line_id: c.script_line_id,
-          found_via: c.found_via,
-          approved_by: null,
-          approved_at: null,
-          trace: c.trace,
-        }),
-      ),
-      rejected: [],
+      visuals: picked.map((c): VisualOut => ({
+        id: c.id,
+        kind: c.kind,
+        track: c.track,
+        label: c.decision!.label!,
+        label_name: LABEL_NAME[c.decision!.label!],
+        use_mode: c.decision!.use_mode ?? "link_only",
+        title: c.title,
+        description: c.description,
+        ai_description: c.vision?.description ?? null,
+        preview_url: c.preview_url,
+        media_url: c.decision!.use_mode === "link_only" ? null : c.media_url,
+        source_url: c.source_url,
+        platform: c.platform,
+        owner: c.owner,
+        posted_at: c.posted_at,
+        posted_at_basis: c.posted_at_basis,
+        licence_raw: c.licence_raw,
+        credit_line: c.decision!.credit_line ?? "",
+        reason: c.decision!.reason,
+        rule: c.decision!.rule,
+        script_line_id: c.script_line_id,
+        rank: 0,
+        scores: c.scores!,
+        planted: !!c.planted,
+        approved_by: null,
+        approved_at: null,
+        trace: c.trace,
+      })).map((v, i) => ({ ...v, rank: i + 1 })),
+      rejected: rejectedOut,
+      evidence: evidence.slice(0, 12),
       sources: run.sources,
-      candidates_found: ordered.length,
+      stats,
       notes,
       disclaimer: DISCLAIMER,
       run: { total_ms: null, llm: run.llm, steps: run.steps },
     };
   });
-  result.run.total_ms = Date.now() - run.startedAt;
-  run.event("final", `run complete for ${todayIST()}: ${result.visuals.length} visuals shown of ${ordered.length} unique candidates`);
+  result.run.total_ms = now(run);
+  run.event("final", `${result.stats.ready} ready · ${result.stats.needs_review} need review · ${result.stats.rejected} rejected in ${(result.run.total_ms / 1000).toFixed(1)} s`);
   return result;
 }

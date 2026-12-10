@@ -10,7 +10,7 @@
 <header class="top">
   <div class="brand"><span class="logo">m</span><div><b>Internet Assets</b><small>for Magicroll AI</small></div></div>
   <div class="top-actions">
-    <span class="pill lvl" title="Build level">Level 1 · fetch</span>
+    <span class="pill lvl" title="Build level">Level 3 · live</span>
     <button class="ghost" id="btn-health">Health</button>
     <button class="ghost" id="btn-history">Run history</button>
   </div>
@@ -31,6 +31,7 @@
         <select id="lang" title="Script language (auto-detected if left on Auto)">
           <option value="">Auto-detect language</option><option>English</option><option>Hindi</option><option>Kannada</option><option>Tamil</option><option>Telugu</option><option>Marathi</option><option>Bengali</option>
         </select>
+        <label class="plant" title="Injects one clearly-labelled TEST item (an old photo reposted as new) to prove OLD_EVENT rejection"><input type="checkbox" id="plant"> Plant old test image</label>
         <button class="primary" id="btn-run">Find visuals <kbd>⌘↵</kbd></button>
       </div>
     </div>
@@ -47,7 +48,11 @@
   <section id="results" class="hidden">
     <div class="card story" id="story"></div>
     <div class="dash" id="dash"></div>
-    <div class="banner warn" id="banner"></div>
+    <div class="banner warn hidden" id="banner"></div>
+    <div class="toolbar">
+      <div class="tabs" id="tabs"></div>
+      <div class="bulk" id="bulk"></div>
+    </div>
     <div class="grid" id="grid"></div>
   </section>
 

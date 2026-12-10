@@ -24,6 +24,7 @@ export const UNDERSTAND_SCHEMA = {
     what: strNull,
     where: strNull,
     when: strNull,
+    incident_date: strNull,
     people: strArr,
     orgs: strArr,
     objects: strArr,
@@ -43,6 +44,7 @@ You read a breaking-news script (any Indian language, or English) and return str
 Rules:
 - Use ONLY facts present in the script. Never add names, numbers, causes or places that are not in it. If something is not stated, return null (or an empty list).
 - "when" is the time exactly as the script states it (e.g. "this morning", "10 Dec 2026"); null if absent.
+- "incident_date" is YYYY-MM-DD: the date the incident happened. Resolve "today", "this morning", "last night" etc. against today's date given in the prompt; use an explicit date if the script has one; null if you cannot tell. Never guess.
 - Split the script into numbered lines (ids start at 1). Keep "original" verbatim; "english" is a faithful translation.
 - incident_queries (3 to 5): searches for visuals OF THIS INCIDENT (people, scene, official statements, eyewitness posts). Mix English and the script's own language. Each query is 2 to 3 words (4 at most): the most distinctive nouns only, e.g. "KR Market Bengaluru", "Bengaluru fire". Image libraries use strict matching, so longer queries return nothing. Never add filler words such as "visuals", "images", "stock", "photo", "today" or "incident".
 - context_queries (4 to 6): searches for CONTEXT visuals that are not the incident itself: the place, landmarks, the kind of building or vehicle, emergency services, equipment. Use English for the place/object names plus at most one in the original language. Also 2 to 3 words each, e.g. "fire engine India", "Bengaluru traffic police". Do not describe the incident as if a photo of it were certain to exist.
@@ -84,6 +86,7 @@ export async function understand(run: Run, script: string, languageHint?: string
     what: raw.what ? String(raw.what) : null,
     where: raw.where ? String(raw.where) : null,
     when: raw.when ? String(raw.when) : null,
+    incident_date: /^\d{4}-\d{2}-\d{2}$/.test(String(raw.incident_date ?? "")) ? String(raw.incident_date) : null,
     people: arr(raw.people),
     orgs: arr(raw.orgs),
     objects: arr(raw.objects),

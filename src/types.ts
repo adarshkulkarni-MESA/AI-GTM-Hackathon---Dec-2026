@@ -6,6 +6,39 @@ export type StepName = "understand" | "search" | "rights" | "verify" | "final";
 export type StepStatus = "pending" | "running" | "done" | "skipped" | "error";
 export type SourceStatus = "ok" | "skipped" | "timeout" | "rate_limited" | "error";
 
+export type Label = "green" | "blue" | "yellow"; // 🟢 free · 🔵 free with credit · 🟡 needs review
+export type ReasonCode =
+  | "OLD_EVENT" | "UNRELATED" | "NO_CLEAR_OWNER" | "UNKNOWN_LICENCE" | "ALL_RIGHTS_RESERVED"
+  | "AGENCY_OR_STOCK" | "OTHER_CHANNEL" | "BRAND_OWNED" | "WATERMARK" | "LIKELY_AI" | "DUPLICATE";
+
+export interface Decision {
+  label: Label | null; // null when rejected
+  reject: ReasonCode | null;
+  rule: string; // e.g. "R2"
+  reason: string; // human-readable
+  use_mode: "download" | "link_only" | null;
+  credit_line: string | null;
+}
+
+export interface Vision {
+  relevant: boolean;
+  relevance: number; // 0..1
+  watermark: boolean;
+  watermark_text: string | null;
+  likely_ai: boolean;
+  clarity: number; // 1..5
+  description: string;
+  note: string | null;
+}
+
+export interface Scores {
+  relevance: number;
+  rights: number;
+  recency: number;
+  clarity: number;
+  rank: number;
+}
+
 export interface TraceEvent {
   t: number; // ms since run start
   step: StepName;
@@ -32,6 +65,7 @@ export interface Understanding {
   what: string | null;
   where: string | null;
   when: string | null; // as stated in the script; never invented
+  incident_date: string | null; // YYYY-MM-DD, only if stated or resolvable ("today", "this morning")
   people: string[];
   orgs: string[];
   objects: string[];
@@ -61,6 +95,21 @@ export interface Candidate {
   found_via: { source: string; query: string; line_id: number | null };
   script_line_id: number | null;
   trace: TraceEvent[]; // per-visual decision trace ("Why?")
+  decision?: Decision;
+  vision?: Vision | null;
+  vision_note?: string | null; // why vision was skipped, when it was
+  scores?: Scores;
+  planted?: boolean; // demo test item, always labelled as such in the UI
+  approved_by?: string | null;
+  approved_at?: string | null;
+}
+
+export interface Evidence {
+  title: string;
+  url: string;
+  domain: string;
+  published: string | null;
+  wire_or_channel: boolean; // evidence only; never a visual
 }
 
 export interface SourceHealth {

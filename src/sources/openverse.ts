@@ -46,7 +46,7 @@ export async function searchOpenverse(q: QuerySpec, pageSize = 8): Promise<{ ite
       licence_raw: lic,
       licence_url: r.license_url ?? null,
       title: (r.title ?? "").trim() || "(untitled)",
-      description: r.tags?.length ? r.tags.slice(0, 6).map((t) => t.name).join(", ") : null,
+      description: r.tags?.length ? "Tags: " + r.tags.slice(0, 6).map((t) => t.name).join(", ") : null,
       width: r.width ?? null,
       height: r.height ?? null,
       found_via: { source: "Openverse", query: q.q, line_id: q.line_id },

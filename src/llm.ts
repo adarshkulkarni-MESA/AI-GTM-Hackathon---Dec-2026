@@ -35,38 +35,52 @@ function parseJsonLoose<T>(text: string): T {
  */
 export async function generateJSON<T>(
   run: Run,
-  o: { purpose: string; system: string; prompt: string; schema: Record<string, unknown>; timeoutMs?: number },
+  o: { purpose: string; system: string; prompt: string; schema: Record<string, unknown>; timeoutMs?: number; images?: { mime: string; data: string }[] },
 ): Promise<T> {
   const provider = llmProvider();
   if (!provider) throw new NoLlmKeyError();
   const timeoutMs = o.timeoutMs ?? 30000;
 
   if (provider === "gemini") {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${config.geminiModel}:generateContent`;
-    const call = (thinkingOff: boolean) =>
-      fetchJson<GeminiResp>(url, {
-        method: "POST",
-        timeoutMs,
-        headers: { "x-goog-api-key": config.geminiKey! },
-        body: {
-          systemInstruction: { parts: [{ text: o.system }] },
-          contents: [{ role: "user", parts: [{ text: o.prompt }] }],
-          generationConfig: {
-            responseMimeType: "application/json",
-            responseSchema: o.schema,
-            temperature: 0.2,
-            ...(thinkingOff ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+    // Fallback chain: if a model is overloaded (503/429), retired (404) or erroring (5xx), try the next one.
+    const chain = [...new Set([config.geminiModel, "gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.5-flash"])];
+    let lastErr: unknown = null;
+    for (const model of chain) {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+      const call = (thinkingOff: boolean) =>
+        fetchJson<GeminiResp>(url, {
+          method: "POST",
+          timeoutMs,
+          retries: 0,
+          headers: { "x-goog-api-key": config.geminiKey! },
+          body: {
+            systemInstruction: { parts: [{ text: o.system }] },
+            contents: [{ role: "user", parts: [{ text: o.prompt }, ...(o.images ?? []).map((i) => ({ inlineData: { mimeType: i.mime, data: i.data } }))] }],
+            generationConfig: {
+              responseMimeType: "application/json",
+              responseSchema: o.schema,
+              temperature: 0.2,
+              ...(thinkingOff ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+            },
           },
-        },
-      });
-    // Thinking is switched off for speed; some models reject that setting, so retry once without it.
-    const { json, ms } = await call(true).catch((e) => (e instanceof HttpError && e.status === 400 ? call(false) : Promise.reject(e)));
-    const text = json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
-    const u = json.usageMetadata;
-    run.addLlmUsage("gemini", config.geminiModel, u?.promptTokenCount ?? 0, (u?.candidatesTokenCount ?? 0) + (u?.thoughtsTokenCount ?? 0));
-    run.event("understand", `LLM call "${o.purpose}" via gemini/${config.geminiModel}`, { ms, in: u?.promptTokenCount, out: u?.candidatesTokenCount });
-    if (!text) throw new HttpError("parse", `LLM returned no text (finishReason=${json.candidates?.[0]?.finishReason ?? "?"})`);
-    return parseJsonLoose<T>(text);
+        });
+      try {
+        // Thinking is switched off for speed; some models reject that setting, so retry once without it.
+        const { json, ms } = await call(true).catch((e) => (e instanceof HttpError && e.status === 400 ? call(false) : Promise.reject(e)));
+        const text = json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
+        const u = json.usageMetadata;
+        run.addLlmUsage("gemini", model, u?.promptTokenCount ?? 0, (u?.candidatesTokenCount ?? 0) + (u?.thoughtsTokenCount ?? 0));
+        run.event(o.purpose.startsWith("vision") ? "verify" : "understand", `LLM call "${o.purpose}" via gemini/${model}${model !== chain[0] ? " (fallback)" : ""}`, { ms, in: u?.promptTokenCount, out: u?.candidatesTokenCount });
+        if (!text) throw new HttpError("parse", `LLM returned no text (finishReason=${json.candidates?.[0]?.finishReason ?? "?"})`);
+        return parseJsonLoose<T>(text);
+      } catch (e) {
+        lastErr = e;
+        const retryable = e instanceof HttpError && (e.kind === "timeout" || e.kind === "network" || e.kind === "rate_limited" || e.kind === "parse" || (e.status ?? 0) >= 500 || e.status === 404);
+        run.event(o.purpose.startsWith("vision") ? "verify" : "understand", `LLM model ${model} failed (${(e as Error).message.slice(0, 90)})${retryable && model !== chain[chain.length - 1] ? "; trying next model" : ""}`);
+        if (!retryable) throw e;
+      }
+    }
+    throw lastErr;
   }
 
   // Anthropic (Messages API). Key comes only from the environment.
@@ -78,11 +92,11 @@ export async function generateJSON<T>(
       model: config.anthropicModel,
       max_tokens: 4096,
       system: `${o.system}\nReturn ONLY a JSON object matching this schema, no prose:\n${JSON.stringify(o.schema)}`,
-      messages: [{ role: "user", content: o.prompt }],
+      messages: [{ role: "user", content: [...(o.images ?? []).map((i) => ({ type: "image", source: { type: "base64", media_type: i.mime, data: i.data } })), { type: "text", text: o.prompt }] }],
     },
   });
   const text = json.content?.filter((c) => c.type === "text").map((c) => c.text ?? "").join("") ?? "";
   run.addLlmUsage("anthropic", config.anthropicModel, json.usage?.input_tokens ?? 0, json.usage?.output_tokens ?? 0);
-  run.event("understand", `LLM call "${o.purpose}" via anthropic/${config.anthropicModel}`, { ms });
+  run.event(o.purpose.startsWith("vision") ? "verify" : "understand", `LLM call "${o.purpose}" via anthropic/${config.anthropicModel}`, { ms });
   return parseJsonLoose<T>(text);
 }

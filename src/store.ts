@@ -1,18 +1,21 @@
-import { mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync, existsSync } from "node:fs";
+import { neon } from "@neondatabase/serverless";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { config } from "./config.js";
 import type { AssetsResult } from "./pipeline.js";
 import type { RunSnapshot } from "./types.js";
 
-// Run history: last 20 runs as local JSON files (data/runs/<run_id>.json). Gitignored.
+// Run history. Local JSON (last 20, data/runs/*.json) is always written; Neon Postgres is written too when
+// DATABASE_URL is set, and is preferred for reads. A Neon failure never fails a run.
 const DIR = join(process.cwd(), "data", "runs");
 const KEEP = 20;
+const sql = config.databaseUrl ? neon(config.databaseUrl) : null;
 
 export interface StoredRun {
   snapshot: RunSnapshot;
   result: AssetsResult | null;
   script: string;
 }
-
 export interface RunSummary {
   run_id: string;
   started_at: string;
@@ -26,41 +29,73 @@ export interface RunSummary {
   sources_total: number;
 }
 
-export function saveRun(s: StoredRun): void {
+export const dbStatus = { enabled: !!sql, lastError: null as string | null };
+
+const summarise = (s: StoredRun): RunSummary => ({
+  run_id: s.snapshot.run_id,
+  started_at: s.snapshot.started_at,
+  total_ms: s.snapshot.total_ms,
+  status: s.snapshot.status,
+  story: s.result?.story.summary ?? s.script.slice(0, 120),
+  language: s.result?.story.language ?? null,
+  shown: s.result?.visuals.length ?? 0,
+  found: s.result?.stats.candidates_found ?? 0,
+  sources_ok: s.snapshot.sources.filter((x) => x.status === "ok").length,
+  sources_total: s.snapshot.sources.length,
+});
+
+function saveLocal(s: StoredRun): void {
   mkdirSync(DIR, { recursive: true });
   writeFileSync(join(DIR, `${s.snapshot.run_id}.json`), JSON.stringify(s));
-  const files = readdirSync(DIR)
-    .filter((f) => f.endsWith(".json"))
-    .map((f) => ({ f, t: statSync(join(DIR, f)).mtimeMs }))
-    .sort((a, b) => b.t - a.t);
+  const files = readdirSync(DIR).filter((f) => f.endsWith(".json")).map((f) => ({ f, t: statSync(join(DIR, f)).mtimeMs })).sort((a, b) => b.t - a.t);
   for (const old of files.slice(KEEP)) unlinkSync(join(DIR, old.f));
 }
-
-export function loadRun(id: string): StoredRun | null {
-  if (!/^[\w-]{6,64}$/.test(id)) return null;
+const loadLocal = (id: string): StoredRun | null => {
   const p = join(DIR, `${id}.json`);
   return existsSync(p) ? (JSON.parse(readFileSync(p, "utf8")) as StoredRun) : null;
+};
+
+export async function saveRun(s: StoredRun): Promise<void> {
+  saveLocal(s);
+  if (!sql) return;
+  try {
+    await sql`INSERT INTO runs (run_id, script, snapshot, result) VALUES (${s.snapshot.run_id}, ${s.script}, ${JSON.stringify(s.snapshot)}::jsonb, ${s.result ? JSON.stringify(s.result) : null}::jsonb)
+              ON CONFLICT (run_id) DO UPDATE SET snapshot = EXCLUDED.snapshot, result = EXCLUDED.result`;
+    dbStatus.lastError = null;
+  } catch (e) {
+    dbStatus.lastError = e instanceof Error ? e.message : String(e);
+    console.warn("Neon save failed (local copy kept):", dbStatus.lastError);
+  }
 }
 
-export function listRuns(): RunSummary[] {
+export async function loadRun(id: string): Promise<StoredRun | null> {
+  if (!/^[\w-]{6,64}$/.test(id)) return null;
+  if (sql) {
+    try {
+      const rows = (await sql`SELECT script, snapshot, result FROM runs WHERE run_id = ${id}`) as { script: string; snapshot: RunSnapshot; result: AssetsResult | null }[];
+      if (rows[0]) return { script: rows[0].script, snapshot: rows[0].snapshot, result: rows[0].result };
+    } catch (e) {
+      dbStatus.lastError = e instanceof Error ? e.message : String(e);
+    }
+  }
+  return loadLocal(id);
+}
+
+export async function listRuns(): Promise<RunSummary[]> {
+  if (sql) {
+    try {
+      const rows = (await sql`SELECT script, snapshot, result FROM runs ORDER BY created_at DESC LIMIT ${KEEP}`) as { script: string; snapshot: RunSnapshot; result: AssetsResult | null }[];
+      return rows.map((r) => summarise({ script: r.script, snapshot: r.snapshot, result: r.result }));
+    } catch (e) {
+      dbStatus.lastError = e instanceof Error ? e.message : String(e);
+    }
+  }
   if (!existsSync(DIR)) return [];
   return readdirSync(DIR)
     .filter((f) => f.endsWith(".json"))
     .map((f) => {
       try {
-        const s = JSON.parse(readFileSync(join(DIR, f), "utf8")) as StoredRun;
-        return {
-          run_id: s.snapshot.run_id,
-          started_at: s.snapshot.started_at,
-          total_ms: s.snapshot.total_ms,
-          status: s.snapshot.status,
-          story: s.result?.story.summary ?? s.script.slice(0, 120),
-          language: s.result?.story.language ?? null,
-          shown: s.result?.visuals.length ?? 0,
-          found: s.result?.candidates_found ?? 0,
-          sources_ok: s.snapshot.sources.filter((x) => x.status === "ok").length,
-          sources_total: s.snapshot.sources.length,
-        } satisfies RunSummary;
+        return summarise(JSON.parse(readFileSync(join(DIR, f), "utf8")) as StoredRun);
       } catch {
         return null;
       }
