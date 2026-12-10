@@ -20,7 +20,7 @@ const VISION_SCHEMA = {
 };
 
 const SYSTEM = `You check one candidate image for a news-video editor. Judge only what is visible.
-- relevant/relevance (0 to 1). BE STRICT. Rubric: 0.9-1.0 shows this exact incident; 0.7-0.8 same place AND same kind of event or object, usable as B-roll for the script line; 0.5-0.6 the right kind of object or event but a different or unidentifiable place; 0.3 only loosely related; 0.0-0.2 wrong subject. A generic building, office or signboard that does not show the topic of the script line scores at most 0.3. Do not score high just because a place name matches. Wrong subject type (e.g. a steam locomotive or a factory tour for a fire story) = below 0.2. If signage or a landmark clearly shows a DIFFERENT city than the story's, relevance is below 0.3. Company promo footage = below 0.2.
+- relevant/relevance (0 to 1). BE STRICT. Rubric: 0.9-1.0 shows this exact incident; 0.7-0.8 same place AND same kind of event or object, usable as B-roll for the script line; 0.5-0.6 the right kind of object or event but a different or unidentifiable place; 0.3 only loosely related; 0.0-0.2 wrong subject. A generic building, office or signboard that does not show the topic of the script line scores at most 0.3. Do not score high just because a place name matches. Wrong subject type (e.g. a steam locomotive or a factory tour for a fire story) = below 0.2. If signage or a landmark clearly shows a DIFFERENT city than the story's, relevance is below 0.3. Company promo footage = below 0.2. Antique, vintage, museum-display, toy or model versions of the object (an old steam fire engine for a modern fire story) = below 0.3. Clearly a foreign country (non-Indian signage, vehicles or architecture) for an Indian story = below 0.3.
 - Some inputs are video thumbnails or social-post previews; judge the thumbnail as shown.
 - watermark: true only for a visible watermark, stock-agency mark or channel logo overlay (not signage inside the scene). watermark_text: the text if readable.
 - likely_ai: true only when there are clear signs of AI generation (melted text, impossible geometry, plastic skin, etc).
@@ -82,7 +82,13 @@ export async function visionCheckBatch(run: Run, cands: Candidate[], story: Unde
     cands.map(async (c) => {
       if (!c.preview_url) return { c, img: null, why: "no preview image to inspect" };
       try {
-        return { c, img: await fetchImage(c.preview_url), why: null };
+        try {
+          return { c, img: await fetchImage(c.preview_url), why: null };
+        } catch (e) {
+          // Some thumbnail endpoints refuse server fetches (e.g. HTTP 424): retry once with the direct image URL.
+          if (c.kind === "image" && c.media_url && c.media_url !== c.preview_url) return { c, img: await fetchImage(c.media_url), why: null };
+          throw e;
+        }
       } catch (e) {
         return { c, img: null, why: e instanceof Error ? e.message : String(e) };
       }

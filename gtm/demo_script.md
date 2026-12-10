@@ -1,6 +1,11 @@
 # demo_script.md: 2 minutes (use a fresh story from today)
 
-**Before you go on:** open `/api/health` (all green?), run the story once so source quotas are warm, keep the "Delhi bakery fire (EN)" chip as backup. Gemini can throttle if you run several times in a minute. Wait ~30 s between rehearsals.
+**Before you go on:** run `node scripts/prewarm.mjs https://magicroll-internet-assets.vercel.app <folder-of-script-json>` (wakes the function + Neon, shows source health, caches your demo scripts for 60 min). Then open `/api/health` (all green?). Keep the "Delhi bakery fire (EN)" chip as backup. Gemini can throttle if you run several times in a minute; identical scripts are served from cache, so rehearse with *Plant old image* toggled differently, or tick "refresh" only when you need a live run.
+
+**Story choice for the video (do this in order):**
+1. Open with a story that has an official release (a 🟢 `pib.gov.in` / `*.gov.in` source): show the 🟢 with its credit line.
+2. Then show a **rejection** with Why? (e.g. a news-channel video → `OTHER_CHANNEL`, or a company-owned image → `BRAND_OWNED`).
+3. Then the **planted old image** → `OLD_EVENT`, caught every time (see `gtm/eval_results.md`).
 
 ## 0:00–0:15 · Problem (say it, don't show it)
 "It's 9 a.m. A fire breaks out in south Delhi. Your desk has the script in ten minutes, and nothing in the library. The fast option is to screenshot a clip from X or another channel. That's how you get a strike. So what do you show?"
@@ -26,3 +31,24 @@
 | Run is slow (30 s+) | "The AI provider is throttling; the app retries and falls back to another model." Fill with the dashboard narration. |
 | No incident visuals | Expected: "That's the design truth." |
 | Run fails outright | Open **Run history** and reopen the last good run. |
+
+
+## Level-ladder checklist (show this on screen at ~1:40, or paste in the submission)
+| Level | What the judge can verify | Where in the app |
+|---|---|---|
+| **1 · Fetch** | Real visuals found live from several sources; failed sources shown as skipped, never mocked | Source-health strip; `/api/health`; "found / unique" in the dashboard |
+| **2 · Filter** | Deterministic rights labels 🟢🔵🟡; reject codes with reasons; social = link-only; credit line on every 🔵 | Result cards; **Rejected** tab; `src/rules.ts`; `npm test` |
+| **3 · Verify + ops** | Date check, vision check on shortlisted items, planted old image caught; stepper, Why? trace, run history, audit report, API + embed + Slack + CSV | Stepper; **Why?**; **Plant old test image**; **Audit report**; `POST /api/v1/assets`; `/?embed=1` |
+
+## 2-minute video shot list (record this yourself; it cannot be recorded for you)
+| Time | On screen | Voice-over (one line) |
+|---|---|---|
+| 0:00 | Slow zoom on a news script; clock at 9 a.m. | "Ten minutes to publish, nothing in the library. Screenshotting another channel gets you a strike." |
+| 0:12 | Paste today's story (one with an official release), tick *Plant old image*, Run | "Paste the script, in any Indian language." |
+| 0:20 | Stepper + source-health strip | "Live search across five sources. A source that fails is shown as skipped. Nothing is mocked." |
+| 0:35 | 🟢 official release card with credit line | "A free-to-use official release, with the credit line ready." |
+| 0:50 | **Rejected** tab → open Why? on one real item | "Everything unsafe is rejected with a reason you can read." |
+| 1:05 | The planted item: `OLD_EVENT` | "An old photo reposted as new: caught." |
+| 1:15 | 🟡 item → Approve with name | "Anything uncertain goes to a human, and the approval is recorded." |
+| 1:30 | Audit report + level checklist | "Labels come from code, not the AI; the AI can only downgrade." |
+| 1:45 | `magicroll_assets.json` / embed panel | "It drops into the Magicroll editor through an API." |

@@ -11,7 +11,7 @@ Every incident visual's posted date is compared (in IST) with the incident date;
 Magicroll's customers are commercial, so CC-NC is not safe to use as-is, but it is not clearly forbidden in every case (e.g. some editorial/fair-dealing decisions, or the owner can be asked). 🟡 hands the call to a human editor with the reason and a credit line, and records who approved it.
 
 **4. What if an API fails?**
-It is skipped and shown as skipped, with the reason (no key, timeout, rate-limited). Nothing is mocked. With only the LLM key, Openverse + Wikimedia still give a valid result. The LLM itself falls back across models and backs off on rate limits. We saw all three failure modes today and the app handled them.
+It is skipped and shown as skipped, with the reason (no key, timeout, rate-limited). Nothing is mocked. With only the LLM key, Openverse + Wikimedia still give a valid result. The LLM itself falls back across models, can fail over to a second provider (Anthropic, if a key is set), and backs off on rate limits; identical scripts are served from a 60-minute cache. We saw all three failure modes and the app handled them.
 
 **5. How does Magicroll make money?**
 Pay-per-run in credits (hypothesis: ~2 credits ≈ ₹20 on Spark; our cost ≈ ₹3–5 per run, so ~75–80% gross margin) and an included quota + audit/approvals on Enterprise. The Enterprise sale is to the editor/legal head (liability and audit trail), which is where the budget is. Numbers are hypotheses to validate (see `pricing.md`).

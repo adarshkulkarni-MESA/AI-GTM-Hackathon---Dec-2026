@@ -3,7 +3,7 @@ import { HttpError } from "./http.js";
 import { draftPermissionRequests, type PermissionRequest } from "./permission.js";
 import { placeMismatch, score } from "./rank.js";
 import { screenIncidentItems } from "./relevance.js";
-import { applyVision, creditLine, decide, LABEL_EMOJI, LABEL_NAME } from "./rules.js";
+import { applyVision, CONTEXT_MIN_RELEVANCE, creditLine, decide, LABEL_EMOJI, LABEL_NAME } from "./rules.js";
 import { searchCommons } from "./sources/commons.js";
 import { searchExa } from "./sources/exa.js";
 import { searchFlickr } from "./sources/flickr.js";
@@ -337,6 +337,12 @@ export async function runPipeline(run: Run, input: { script: string; language?: 
         // Vision could not run on this item: it may stay in the list, but never as a ready (green/blue) item.
         c.vision_note = why;
         const before = c.decision!;
+        // Context visuals are only kept on a strong text match when the image itself could not be checked.
+        if (c.track === "context" && !c.planted && (c.scores?.relevance ?? 0) < CONTEXT_MIN_RELEVANCE) {
+          c.decision = { label: null, reject: "UNRELATED", rule: "V9b", reason: `The image could not be checked (${why}) and the text match to this story is only ${(c.scores?.relevance ?? 0).toFixed(2)}, so it is not shown.`, use_mode: null, credit_line: null };
+          c.trace.push({ t: now(run), step: "verify", msg: `vision check could not run (${why}) and text relevance is below ${CONTEXT_MIN_RELEVANCE} → REJECTED UNRELATED` });
+          continue;
+        }
         if (before.label && before.label !== "yellow") {
           c.decision = { ...before, label: "yellow", rule: `${before.rule}+V9`, reason: `${before.reason} Downgraded to Needs review: the image could not be checked (${why}).`, use_mode: "link_only", credit_line: creditLine(c, "yellow") };
         }
