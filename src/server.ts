@@ -4,7 +4,7 @@ import { config, llmProvider, todayIST } from "./config.js";
 import { auditHtml, auditMarkdown, csv, magicrollContract, notifySlack } from "./exports.js";
 import { fetchJson } from "./http.js";
 import { runPipeline, type AssetsResult } from "./pipeline.js";
-import { dbStatus, listRuns, loadRun, saveRun } from "./store.js";
+import { dbStatus, listRuns, loadRun, saveProgress, saveRun } from "./store.js";
 import { Run } from "./trace.js";
 
 const app = express();
@@ -31,6 +31,8 @@ app.post("/api/v1/assets", async (req, res) => {
   const max = Math.min(40, Math.max(1, Number.isFinite(Number(max_items)) ? Number(max_items) : 16));
   const run = new Run(typeof run_id === "string" ? run_id : undefined);
   live.set(run.run_id, run);
+  // Serverless: a status poll may hit another instance, so mirror progress into Neon while this request is open.
+  const ticker = process.env.VERCEL ? setInterval(() => void saveProgress({ snapshot: run.snapshot(), result: null, script }), 1200) : null;
   try {
     const result: AssetsResult = await runPipeline(run, { script, language: typeof language === "string" ? language : undefined, max_items: max, plant_old: plant_old === true });
     run.finish();
@@ -44,6 +46,7 @@ app.post("/api/v1/assets", async (req, res) => {
     await saveRun({ snapshot: run.snapshot(), result: null, script });
     res.status(502).json({ error: "run_failed", message: msg, run_id: run.run_id, snapshot: run.snapshot() });
   } finally {
+    if (ticker) clearInterval(ticker);
     setTimeout(() => live.delete(run.run_id), 5 * 60 * 1000).unref();
   }
 });
@@ -134,4 +137,5 @@ app.get("/api/health", async (_req, res) => {
   });
 });
 
-app.listen(config.port, () => console.log(`Internet Assets listening on http://localhost:${config.port}  (LLM: ${llmProvider() ?? "NONE: set GEMINI_API_KEY"}; DB: ${config.databaseUrl ? "Neon" : "local JSON"})`));
+export default app;
+if (!process.env.VERCEL) app.listen(config.port, () => console.log(`Internet Assets listening on http://localhost:${config.port}  (LLM: ${llmProvider() ?? "NONE: set GEMINI_API_KEY"}; DB: ${config.databaseUrl ? "Neon" : "local JSON"})`));

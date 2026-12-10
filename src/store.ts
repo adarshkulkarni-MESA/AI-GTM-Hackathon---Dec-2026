@@ -55,8 +55,17 @@ const loadLocal = (id: string): StoredRun | null => {
   return existsSync(p) ? (JSON.parse(readFileSync(p, "utf8")) as StoredRun) : null;
 };
 
+/** Mid-run snapshot for the live stepper on serverless hosts (no shared memory between instances). Never overwrites a finished run. */
+export async function saveProgress(s: StoredRun): Promise<void> {
+  if (!sql) return;
+  try {
+    await sql`INSERT INTO runs (run_id, script, snapshot, result) VALUES (${s.snapshot.run_id}, ${s.script}, ${JSON.stringify(s.snapshot)}::jsonb, NULL)
+              ON CONFLICT (run_id) DO UPDATE SET snapshot = EXCLUDED.snapshot WHERE runs.result IS NULL`;
+  } catch { /* progress is best-effort */ }
+}
+
 export async function saveRun(s: StoredRun): Promise<void> {
-  saveLocal(s);
+  try { saveLocal(s); } catch { /* read-only filesystem on serverless hosts; Neon is the store there */ }
   if (!sql) return;
   try {
     await sql`INSERT INTO runs (run_id, script, snapshot, result) VALUES (${s.snapshot.run_id}, ${s.script}, ${JSON.stringify(s.snapshot)}::jsonb, ${s.result ? JSON.stringify(s.result) : null}::jsonb)
@@ -78,7 +87,7 @@ export async function loadRun(id: string): Promise<StoredRun | null> {
       dbStatus.lastError = e instanceof Error ? e.message : String(e);
     }
   }
-  return loadLocal(id);
+  try { return loadLocal(id); } catch { return null; }
 }
 
 export async function listRuns(): Promise<RunSummary[]> {
@@ -91,6 +100,7 @@ export async function listRuns(): Promise<RunSummary[]> {
     }
   }
   if (!existsSync(DIR)) return [];
+  try {
   return readdirSync(DIR)
     .filter((f) => f.endsWith(".json"))
     .map((f) => {
@@ -103,4 +113,5 @@ export async function listRuns(): Promise<RunSummary[]> {
     .filter((x): x is RunSummary => x !== null)
     .sort((a, b) => b.started_at.localeCompare(a.started_at))
     .slice(0, KEEP);
+  } catch { return []; }
 }

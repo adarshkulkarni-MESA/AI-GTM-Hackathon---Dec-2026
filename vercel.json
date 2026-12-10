@@ -1,0 +1,3 @@
+{
+  "functions": { "src/server.ts": { "maxDuration": 300, "includeFiles": "public/**" } }
+}
