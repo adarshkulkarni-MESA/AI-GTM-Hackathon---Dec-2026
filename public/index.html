@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Internet Assets · Magicroll AI</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo">m</span><div><b>Internet Assets</b><small>for Magicroll AI</small></div></div>
+  <div class="top-actions">
+    <span class="pill lvl" title="Build level">Level 1 · fetch</span>
+    <button class="ghost" id="btn-health">Health</button>
+    <button class="ghost" id="btn-history">Run history</button>
+  </div>
+</header>
+
+<main>
+  <section class="card input-card">
+    <label for="script" class="lbl">Paste today's story script (any Indian language)</label>
+    <textarea id="script" rows="6" placeholder="Paste a breaking-news script here. Press Ctrl/Cmd + Enter to run."></textarea>
+    <div class="row">
+      <div class="chips">
+        <span class="muted">Test samples:</span>
+        <button class="chip" data-sample="en" title="Illustrative test fixture, not real news">KR Market fire (EN)</button>
+        <button class="chip" data-sample="hi">Hindi sample</button>
+        <button class="chip" data-sample="kn">Kannada sample</button>
+      </div>
+      <div class="actions">
+        <select id="lang" title="Script language (auto-detected if left on Auto)">
+          <option value="">Auto-detect language</option><option>English</option><option>Hindi</option><option>Kannada</option><option>Tamil</option><option>Telugu</option><option>Marathi</option><option>Bengali</option>
+        </select>
+        <button class="primary" id="btn-run">Find visuals <kbd>⌘↵</kbd></button>
+      </div>
+    </div>
+    <p class="muted small">Sample scripts are illustrative test fixtures. For the demo, paste a real script from today.</p>
+  </section>
+
+  <section id="progress" class="card hidden">
+    <ol class="stepper" id="stepper"></ol>
+    <div class="sources" id="sources"></div>
+  </section>
+
+  <section id="error" class="card err hidden"></section>
+
+  <section id="results" class="hidden">
+    <div class="card story" id="story"></div>
+    <div class="dash" id="dash"></div>
+    <div class="banner warn" id="banner"></div>
+    <div class="grid" id="grid"></div>
+  </section>
+
+  <section id="empty" class="card hidden"></section>
+</main>
+
+<dialog id="dlg"><div class="dlg-in"><button class="x" id="dlg-x" aria-label="Close">×</button><div id="dlg-body"></div></div></dialog>
+
+<footer class="foot">Rights labels are indicative, not legal advice. A human editor reviews every visual before publishing.</footer>
+<script src="/app.js"></script>
+</body>
+</html>

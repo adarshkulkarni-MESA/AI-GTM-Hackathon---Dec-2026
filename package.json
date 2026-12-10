@@ -1,0 +1,24 @@
+{
+  "name": "magicroll-internet-assets",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Internet Assets agent for Magicroll AI: live visuals + rights labelling for breaking-news scripts",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "express": "^4.22.3"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.25",
+    "@types/node": "^22.20.7",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}
