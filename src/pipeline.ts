@@ -318,7 +318,11 @@ export async function runPipeline(run: Run, input: { script: string; language?: 
     for (const m of batchResults) for (const [k, v] of m) results.set(k, v);
     for (const c of webItems) {
       const r = screen?.get(c.id);
-      if (!screen) {
+      if (!screen && !c.planted && (c.scores?.relevance ?? 0) < 0.4) {
+        // Could not verify relevance and the text match is weak: do not show it.
+        c.decision = { label: null, reject: "UNRELATED", rule: "V5b", reason: `Relevance could not be verified (screen unavailable) and the text match to this story is only ${(c.scores?.relevance ?? 0).toFixed(2)}.`, use_mode: null, credit_line: null };
+        c.trace.push({ t: now(run), step: "verify", msg: "relevance screen unavailable and text relevance < 0.4 → REJECTED UNRELATED" });
+      } else if (!screen) {
         // Could not verify relevance: web results can never stay above "needs review".
         if (c.decision!.label === "green") {
           c.decision = { ...c.decision!, label: "yellow", rule: `${c.decision!.rule}+V5`, reason: `${c.decision!.reason} Downgraded to Needs review: relevance to this incident could not be verified.` };
