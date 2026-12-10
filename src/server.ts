@@ -5,6 +5,7 @@ import { auditHtml, auditMarkdown, csv, magicrollContract, notifySlack } from ".
 import { fetchJson } from "./http.js";
 import { runPipeline, type AssetsResult } from "./pipeline.js";
 import { createHash } from "node:crypto";
+import { checkRights } from "./checker.js";
 import { dbStatus, findCached, listRuns, loadRun, saveProgress, saveRun } from "./store.js";
 import { Run } from "./trace.js";
 
@@ -61,6 +62,11 @@ app.post("/api/v1/assets", async (req, res) => {
     if (ticker) clearInterval(ticker);
     setTimeout(() => live.delete(run.run_id), 5 * 60 * 1000).unref();
   }
+});
+
+app.post("/api/v1/check", (req, res) => {
+  const r = checkRights(req.body ?? {});
+  res.status(r.ok ? 200 : 400).json(r);
 });
 
 app.get("/api/v1/runs/:id/status", async (req, res) => {

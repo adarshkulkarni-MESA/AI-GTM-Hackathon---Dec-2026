@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Free rights checker · Internet Assets for Magicroll AI</title>
+<link rel="stylesheet" href="/styles.css">
+<style>
+.page{max-width:760px;margin:0 auto}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}@media(max-width:640px){.grid2{grid-template-columns:1fr}}
+.page input[type=text],.page input[type=url],.page input[type=date],.page select{width:100%;padding:9px 10px;border:1px solid #cfd6df;border-radius:8px;font:inherit;background:#fff}
+.fld{margin-bottom:12px}.res{margin-top:16px;border-radius:12px;padding:16px;border:2px solid}
+.res.green{background:#e6f6ec;border-color:#7fcf9b}.res.blue{background:#e5eefc;border-color:#85aaf0}.res.yellow{background:#fdf5d9;border-color:#ebc94d}.res.reject{background:#fde8e6;border-color:#ee8b83}
+.res h2{margin:0 0 6px;font-size:22px}.credit{background:#fff;border:1px dashed #9aa5b3;border-radius:8px;padding:8px 10px;margin:10px 0;font-size:14px}
+.cta{margin-top:18px;padding:14px;border-radius:12px;background:#1c2430;color:#fff}.cta a{color:#9fc0ff}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo">m</span><div><b>Free rights checker</b><small>Internet Assets for Magicroll AI</small></div></div>
+  <div class="top-actions"><a class="ghost" href="/" style="text-decoration:none">Full agent</a> <a class="ghost" href="/roi.html" style="text-decoration:none">ROI calculator</a></div>
+</header>
+<main class="page">
+  <section class="card">
+    <h1 style="margin-top:0">Can I use this image or video?</h1>
+    <p class="muted">Paste the link and what the page says about the owner and licence. You get a label, the reason, and a credit line. It is the same rule engine the full agent uses.</p>
+    <div class="fld"><label class="lbl" for="url">Link to the image / video / post</label><input id="url" type="url" placeholder="https://..."></div>
+    <div class="grid2">
+      <div class="fld"><label class="lbl" for="owner">Owner / creator (as shown)</label><input id="owner" type="text" placeholder="e.g. Jane Doe"></div>
+      <div class="fld"><label class="lbl" for="licence">Licence (as shown on the page)</label>
+        <select id="licence"><option value="">None shown / not sure</option><option>CC0 1.0</option><option>Public Domain Mark</option><option>CC BY 4.0</option><option>CC BY-SA 4.0</option><option>CC BY-NC 4.0</option><option>CC BY-ND 4.0</option><option>Creative Commons (YouTube)</option><option>All rights reserved</option></select></div>
+    </div>
+    <div class="grid2">
+      <div class="fld"><label class="lbl" for="title">Title (optional)</label><input id="title" type="text"></div>
+      <div class="fld"><label class="lbl" for="posted">Date it was posted (optional)</label><input id="posted" type="date"></div>
+    </div>
+    <label class="fld" style="display:block"><input type="checkbox" id="same"> I want to use it to show <b>today's</b> breaking story</label>
+    <button class="primary" id="go">Check rights</button>
+    <div id="out"></div>
+  </section>
+  <div class="cta"><b>Checking one item at a time is slow.</b> Paste your whole script into the <a href="/">full agent</a> and it finds the visuals, checks each one and rejects the unsafe ones, with a reason for every decision.</div>
+  <p class="muted small" style="text-align:center">Rights labels are indicative, not legal advice. A human editor reviews every visual before publishing.</p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+$("go").onclick=async()=>{
+  $("out").innerHTML="";
+  const body={url:$("url").value,owner:$("owner").value,licence:$("licence").value,title:$("title").value,posted_at:$("posted").value||undefined,same_day_story:$("same").checked};
+  const r=await fetch("/api/v1/check",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
+  const j=await r.json();
+  if(!j.ok){$("out").innerHTML=`<div class="res reject"><b>${esc(j.error)}</b></div>`;return}
+  const cls=j.reject?"reject":j.label;
+  $("out").innerHTML=`<div class="res ${cls}"><h2>${j.emoji} ${esc(j.label_name)}${j.reject?` <small>(${esc(j.reject)})</small>`:""}</h2>
+  <p>${esc(j.reason)}</p><p><b>What to do:</b> ${esc(j.next_step)}</p>
+  ${j.credit_line?`<div class="credit"><b>Credit line:</b> ${esc(j.credit_line)}</div>`:""}
+  <ul class="muted small">${j.caveats.map(c=>`<li>${esc(c)}</li>`).join("")}</ul><p class="muted small">${esc(j.disclaimer)}</p></div>`;
+};
+</script>
+</body>
+</html>

@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ROI calculator · Internet Assets for Magicroll AI</title>
+<link rel="stylesheet" href="/styles.css">
+<style>
+.page{max-width:900px;margin:0 auto}.cols{display:grid;grid-template-columns:1fr 1fr;gap:18px}@media(max-width:760px){.cols{grid-template-columns:1fr}}
+.page input[type=number]{width:100%;padding:9px 10px;border:1px solid #cfd6df;border-radius:8px;font:inherit;background:#fff}
+.fld{margin-bottom:12px}.hint{font-size:12px;color:#6a7583;margin-top:3px}
+.big{font-size:40px;font-weight:700;line-height:1.1}.kpi{background:#f3f6fb;border-radius:12px;padding:14px;margin-bottom:12px}
+.kpi small{display:block;color:#5b6675}.warn{background:#fdf5d9;border:1px solid #ebc94d;border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:14px}
+table.t{width:100%;border-collapse:collapse;font-size:14px}table.t td{padding:6px 4px;border-bottom:1px solid #e3e8ee}table.t td:last-child{text-align:right;font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo">m</span><div><b>ROI calculator</b><small>Internet Assets for Magicroll AI</small></div></div>
+  <div class="top-actions"><a class="ghost" href="/" style="text-decoration:none">Full agent</a> <a class="ghost" href="/checker.html" style="text-decoration:none">Rights checker</a></div>
+</header>
+<main class="page">
+  <div class="warn"><b>Illustrative, not a promise.</b> The defaults below are assumptions we have not yet measured on a real desk. Replace them with your own numbers. The price per run is a hypothesis, not a Magicroll price list.</div>
+  <div class="cols">
+    <section class="card">
+      <h2 style="margin-top:0">Your desk</h2>
+      <div class="fld"><label class="lbl">Stories a day that need outside visuals</label><input type="number" id="stories" value="8" min="0"></div>
+      <div class="fld"><label class="lbl">Minutes a producer spends finding and checking visuals per story, today</label><input type="number" id="mins_now" value="25" min="0"><div class="hint">Assumption. Time one real story on your desk.</div></div>
+      <div class="fld"><label class="lbl">Minutes with Internet Assets (run + review the list)</label><input type="number" id="mins_new" value="10" min="0"><div class="hint">Assumption: a ~30–60 s run, then review. The editor still reviews every visual.</div></div>
+      <div class="fld"><label class="lbl">Producer cost per hour (₹, salary + overhead)</label><input type="number" id="rate" value="300" min="0"></div>
+      <div class="fld"><label class="lbl">Working days a month</label><input type="number" id="days" value="26" min="1"></div>
+      <h2>Price (hypothesis)</h2>
+      <div class="fld"><label class="lbl">Credits per run</label><input type="number" id="cred" value="2" min="0" step="0.5"></div>
+      <div class="fld"><label class="lbl">Value of one credit (₹)</label><input type="number" id="cval" value="9.8" min="0" step="0.1"><div class="hint">Spark plan on magicroll.ai on 10 Dec 2026: $23 for 200 credits at ₹85/$ ≈ ₹9.8. Confirm with Magicroll.</div></div>
+      <h2>Risk avoided (optional)</h2>
+      <div class="fld"><label class="lbl">Copyright claims or strikes your desk gets per month</label><input type="number" id="claims" value="0" min="0"></div>
+      <div class="fld"><label class="lbl">Cost of one claim to you (₹: time, takedown, settlement)</label><input type="number" id="claimcost" value="0" min="0"><div class="hint">Leave at 0 if unknown. Reported in the ANI dispute (May 2025), creators alleged demands of Rs 5 lakh per claim; this was an allegation, not a confirmed price.</div></div>
+      <div class="fld"><label class="lbl">Share of those claims Internet Assets would prevent (%)</label><input type="number" id="prevent" value="50" min="0" max="100"><div class="hint">Assumption. Rights labels are indicative and an editor still reviews.</div></div>
+    </section>
+    <section class="card">
+      <h2 style="margin-top:0">Result, per month</h2>
+      <div class="kpi"><small>Producer hours saved</small><div class="big" id="o_hours">–</div></div>
+      <div class="kpi"><small>Net value after the Internet Assets cost</small><div class="big" id="o_net">–</div></div>
+      <div class="kpi"><small>Return for every ₹1 spent</small><div class="big" id="o_roi">–</div></div>
+      <table class="t"><tbody id="rows"></tbody></table>
+      <p class="muted small" id="note"></p>
+    </section>
+  </div>
+  <p class="muted small" style="text-align:center">Rights labels are indicative, not legal advice. A human editor reviews every visual before publishing.</p>
+</main>
+<script>
+const $=id=>document.getElementById(id), n=id=>Math.max(0,parseFloat($(id).value)||0);
+const inr=v=>"₹"+Math.round(v).toLocaleString("en-IN");
+function calc(){
+  const stories=n("stories"),now=n("mins_now"),nw=n("mins_new"),rate=n("rate"),days=n("days");
+  const runs=stories*days, hours=Math.max(0,(now-nw))*runs/60;
+  const timeValue=hours*rate, cost=runs*n("cred")*n("cval");
+  const risk=n("claims")*n("claimcost")*n("prevent")/100;
+  const net=timeValue+risk-cost, roi=cost>0?(timeValue+risk)/cost:0;
+  $("o_hours").textContent=hours.toFixed(0)+" h";
+  $("o_net").textContent=inr(net);
+  $("o_roi").textContent=cost>0?roi.toFixed(1)+"×":"–";
+  $("rows").innerHTML=[["Runs a month",runs.toLocaleString("en-IN")],["Value of time saved",inr(timeValue)],["Risk avoided (your estimate)",inr(risk)],["Internet Assets cost",inr(cost)],["Net",inr(net)]].map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join("");
+  $("note").textContent=now<=nw?"With these numbers there is no time saved: the new process is not faster.":"Formula: (minutes now − minutes with tool) × runs ÷ 60 × hourly cost, plus avoided claims, minus runs × credits × credit value.";
+}
+document.querySelectorAll("input").forEach(i=>i.addEventListener("input",calc));calc();
+</script>
+</body>
+</html>
