@@ -2,6 +2,19 @@ import { config, llmProvider } from "./config.js";
 import { fetchJson, HttpError } from "./http.js";
 import type { Run } from "./trace.js";
 
+// At most 3 LLM calls in flight: back-to-back runs and 5 parallel vision calls otherwise trip per-minute rate limits.
+let inflight = 0;
+const waiters: (() => void)[] = [];
+async function acquire(): Promise<void> {
+  if (inflight >= 3) await new Promise<void>((r) => waiters.push(r));
+  inflight++;
+}
+function release(): void {
+  inflight--;
+  waiters.shift()?.();
+}
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 export class NoLlmKeyError extends Error {
   constructor() {
     super("No LLM key configured. Set GEMINI_API_KEY (or ANTHROPIC_API_KEY) in .env");
@@ -33,7 +46,7 @@ function parseJsonLoose<T>(text: string): T {
  * Strict-JSON LLM call. `schema` is a Gemini-style (OpenAPI subset) response schema; for Anthropic
  * it is embedded in the prompt. Usage is booked on the run (calls, tokens, estimated INR).
  */
-export async function generateJSON<T>(
+async function generateJSONInner<T>(
   run: Run,
   o: { purpose: string; system: string; prompt: string; schema: Record<string, unknown>; timeoutMs?: number; images?: { mime: string; data: string }[] },
 ): Promise<T> {
@@ -99,4 +112,26 @@ export async function generateJSON<T>(
   run.addLlmUsage("anthropic", config.anthropicModel, json.usage?.input_tokens ?? 0, json.usage?.output_tokens ?? 0);
   run.event(o.purpose.startsWith("vision") ? "verify" : "understand", `LLM call "${o.purpose}" via anthropic/${config.anthropicModel}`, { ms });
   return parseJsonLoose<T>(text);
+}
+
+/** Public entry: limits concurrency and, when every model in the chain is rate-limited, waits and tries the chain again (up to 2 more rounds). */
+export async function generateJSON<T>(run: Run, o: Parameters<typeof generateJSONInner>[1]): Promise<T> {
+  await acquire();
+  try {
+    for (let round = 0; ; round++) {
+      try {
+        return await generateJSONInner<T>(run, o);
+      } catch (e) {
+        if (round < 2 && e instanceof HttpError && e.kind === "rate_limited") {
+          const wait = 12000 * (round + 1);
+          run.event(o.purpose.startsWith("vision") ? "verify" : "understand", `LLM rate-limited on every model; waiting ${wait / 1000}s then retrying`);
+          await sleep(wait);
+          continue;
+        }
+        throw e;
+      }
+    }
+  } finally {
+    release();
+  }
 }

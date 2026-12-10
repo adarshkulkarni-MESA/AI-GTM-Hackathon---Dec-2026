@@ -44,3 +44,15 @@ export function todayIST(now = new Date()): string {
 export function startOfTodayISTIso(now = new Date()): string {
   return new Date(`${todayIST(now)}T00:00:00+05:30`).toISOString();
 }
+
+/**
+ * Start of the search window for the incident track: 00:00 IST on the incident date.
+ * Normally that is today (the product's premise); for an incident from last night it reaches back to that day.
+ * Clamped to at most 3 days back so a mis-read date can never open the window to old material.
+ */
+export function incidentWindowStartIso(incidentDate: string | null, now = new Date()): string {
+  const today = todayIST(now);
+  const floor = todayIST(new Date(now.getTime() - 3 * 86400000));
+  const d = incidentDate && incidentDate <= today && incidentDate >= floor ? incidentDate : today;
+  return new Date(`${d}T00:00:00+05:30`).toISOString();
+}

@@ -35,8 +35,13 @@ Understand (LLM) → Search (Openverse, Wikimedia Commons, Exa, YouTube CC in pa
 `GEMINI_API_KEY` (or `ANTHROPIC_API_KEY`) · `EXA_API_KEY` · `YOUTUBE_API_KEY` · optional `FLICKR_API_KEY`, `SLACK_WEBHOOK_URL` · `DATABASE_URL` (Neon Postgres for run history; local JSON is always written too).
 LLM model: `gemini-flash-lite-latest` with automatic fallback to other Gemini models when one is overloaded.
 
+## GTM pack
+See [`gtm/`](gtm/README.md): company, personas, four dials, pricing hypothesis, 30/60/90, metrics, risks, 2-minute demo script, judge Q&A, submission note.
+
 ## Known limits
-- Without Exa/YouTube keys the incident track is empty; the UI says so honestly.
+- Without Exa/YouTube keys the incident track is empty; the UI says so honestly. YouTube is built but not verified live (no key yet).
+- Exa returned no X/Instagram/Facebook posts for today's incidents (YouTube + Telegram only).
+- Gemini can throttle bursts (back-off + model fallback built in); space demo runs ~30 s apart.
 - Wikimedia Commons may rate-limit shared/cloud IPs (shown as "rate-limited (429)").
 - Vision runs on the top 5 images only; other images are ranked by a text heuristic and a weak-match floor.
 - Openverse gives no capture date, so dates for context visuals are "unknown" (they are not time-sensitive).

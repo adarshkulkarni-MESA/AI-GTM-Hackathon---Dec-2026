@@ -5,11 +5,12 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const safeUrl = (u) => (/^https?:\/\//i.test(u || "") ? u : "");
 if (new URLSearchParams(location.search).get("embed") === "1") document.body.classList.add("embed");
 
-// Illustrative TEST FIXTURES (not real news). Replace with a real script from today for the demo.
+// Scripts written (in our own words) from public news reports published on 10 Dec 2026. Only facts the reports agree on are used.
+// Sources are listed in gtm/sample_script_sources.md.
 const SAMPLES = {
-  en: "A fire broke out at the K.R. Market area in Bengaluru early this morning. Fire tenders from the Karnataka State Fire and Emergency Services rushed to the spot and brought the blaze under control after nearly two hours. Several flower and vegetable stalls were damaged. Police have cordoned off the area and traffic on nearby roads has been diverted. Officials say the cause of the fire is being investigated.",
-  hi: "बेंगलुरु के के.आर. मार्केट इलाके में आज सुबह भीषण आग लग गई। कर्नाटक राज्य अग्निशमन एवं आपातकालीन सेवा की गाड़ियां मौके पर पहुंचीं और करीब दो घंटे में आग पर काबू पाया। कई फूल और सब्जी की दुकानें जलकर खाक हो गईं। पुलिस ने इलाके को घेर लिया है और आसपास की सड़कों पर यातायात डायवर्ट किया गया है। अधिकारियों के मुताबिक आग लगने के कारणों की जांच की जा रही है।",
-  kn: "ಬೆಂಗಳೂರಿನ ಕೆ.ಆರ್. ಮಾರುಕಟ್ಟೆ ಪ್ರದೇಶದಲ್ಲಿ ಇಂದು ಬೆಳಿಗ್ಗೆ ಭಾರೀ ಬೆಂಕಿ ಅವಘಡ ಸಂಭವಿಸಿದೆ. ಕರ್ನಾಟಕ ರಾಜ್ಯ ಅಗ್ನಿಶಾಮಕ ಮತ್ತು ತುರ್ತು ಸೇವೆಗಳ ವಾಹನಗಳು ಸ್ಥಳಕ್ಕೆ ಧಾವಿಸಿ ಸುಮಾರು ಎರಡು ಗಂಟೆಗಳಲ್ಲಿ ಬೆಂಕಿಯನ್ನು ನಿಯಂತ್ರಣಕ್ಕೆ ತಂದವು. ಹಲವು ಹೂವು ಮತ್ತು ತರಕಾರಿ ಅಂಗಡಿಗಳು ಹಾನಿಗೊಳಗಾಗಿವೆ. ಪೊಲೀಸರು ಪ್ರದೇಶವನ್ನು ಸುತ್ತುವರಿದಿದ್ದು, ಸುತ್ತಮುತ್ತಲಿನ ರಸ್ತೆಗಳಲ್ಲಿ ಸಂಚಾರವನ್ನು ಬದಲಾಯಿಸಲಾಗಿದೆ. ಬೆಂಕಿಗೆ ಕಾರಣವನ್ನು ಅಧಿಕಾರಿಗಳು ತನಿಖೆ ಮಾಡುತ್ತಿದ್ದಾರೆ.",
+  en: "A woman died and her two sons were injured in a fire at a bakery on the ground floor of a multi-storey building on Main Road in Chhatarpur, south Delhi. Police said they were alerted around 12.20 am, and ten fire tenders were sent to douse the blaze. The woman's body was recovered from the third floor, while her two sons jumped from the building to escape the flames. Two bakery workers were rescued safely. A short circuit on the ground floor is suspected, and police are investigating.",
+  hi: "लखनऊ के चारबाग चुंगी के अंदर बने शेल्टर होम परिसर के एक आवास में गुरुवार को आग लगने से एक व्यक्ति की मौत हो गई। बताया जा रहा है कि मृतक लकवाग्रस्त था। सूचना मिलने पर फायर ब्रिगेड की टीम मौके पर पहुंची और आग बुझाने का काम किया। शुरुआती जानकारी के मुताबिक शॉर्ट सर्किट से आग लगने की आशंका है। मामले की जांच की जा रही है।",
+  kn: "ಬೆಂಗಳೂರು ಹೊರವಲಯದ ದೇವನಹಳ್ಳಿ ತಾಲೂಕಿನ ಆಲೂರು ದೊಡ್ಡನಹಳ್ಳಿ ಗೇಟ್ ಬಳಿ ಬುಧವಾರ ರಾತ್ರಿ ಬಸ್ ಡಿಕ್ಕಿಯಾಗಿ ವೃದ್ಧರೊಬ್ಬರು ಮೃತಪಟ್ಟಿದ್ದಾರೆ. ರಸ್ತೆ ದಾಟುತ್ತಿದ್ದ ಮತ್ತೊಬ್ಬ ಪಾದಚಾರಿ ಗಾಯಗೊಂಡಿದ್ದಾರೆ. ಐಫೋನ್ ತಯಾರಕ ಫಾಕ್ಸ್‌ಕಾನ್ ಕಂಪನಿಗೆ ಸಂಬಂಧಿಸಿದ ಬಸ್ ಎಂದು ಹೇಳಲಾಗಿದ್ದು, ಆಕ್ರೋಶಗೊಂಡ ಸ್ಥಳೀಯರು ಬಸ್‌ಗೆ ಬೆಂಕಿ ಹಚ್ಚಿದ್ದಾರೆ. ಕಂಪನಿ ಬಸ್‌ಗಳ ಅತಿವೇಗದ ಚಾಲನೆಯಿಂದ ಪಾದಚಾರಿಗಳಿಗೆ ಅಪಾಯವಾಗುತ್ತಿದೆ ಎಂದು ಸ್ಥಳೀಯರು ಆರೋಪಿಸಿದ್ದಾರೆ. ವಿಶ್ವನಾಥಪುರ ಪೊಲೀಸರು ಘಟನೆಯ ಕುರಿತು ಮಾಹಿತಿ ನೀಡಿದ್ದಾರೆ.",
 };
 document.querySelectorAll("[data-sample]").forEach((b) => b.addEventListener("click", () => { $("script").value = SAMPLES[b.dataset.sample]; $("lang").value = ""; $("script").focus(); }));
 

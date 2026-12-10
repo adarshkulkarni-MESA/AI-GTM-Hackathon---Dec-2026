@@ -1,4 +1,4 @@
-import { config, startOfTodayISTIso } from "../config.js";
+import { config, incidentWindowStartIso } from "../config.js";
 import { fetchJson } from "../http.js";
 import type { Candidate, QuerySpec, Track } from "../types.js";
 import { id } from "./openverse.js";
@@ -19,10 +19,10 @@ interface VideoResp {
  * before anything is returned (status.license must be "creativeCommon").
  * Incident queries are limited to videos published since today 00:00 IST; context queries are not.
  */
-export async function searchYouTube(q: QuerySpec, track: Track): Promise<{ items: Candidate[]; ms: number; cached: boolean }> {
+export async function searchYouTube(q: QuerySpec, track: Track, incidentDate: string | null = null): Promise<{ items: Candidate[]; ms: number; cached: boolean }> {
   const key = config.youtubeKey!;
   const params = new URLSearchParams({ part: "snippet", type: "video", videoLicense: "creativeCommon", q: q.q, regionCode: "IN", maxResults: "6", key });
-  if (track === "incident") params.set("publishedAfter", startOfTodayISTIso());
+  if (track === "incident") params.set("publishedAfter", incidentWindowStartIso(incidentDate));
   const t0 = Date.now();
   const s = await fetchJson<SearchResp>(`https://www.googleapis.com/youtube/v3/search?${params}`, { cacheable: true });
   const ids = (s.json.items ?? []).map((i) => i.id?.videoId).filter((x): x is string => !!x);

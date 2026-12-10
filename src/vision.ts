@@ -45,35 +45,74 @@ async function fetchImage(url: string): Promise<{ mime: string; data: string }> 
   }
 }
 
-/** Vision check for ONE image (the pipeline calls it for the top 5 only). Returns null + a reason when it cannot run. */
-export async function visionCheck(run: Run, c: Candidate, story: Understanding): Promise<{ v: Vision | null; why: string | null }> {
-  if (!c.preview_url) return { v: null, why: "no preview image to inspect" };
-  try {
-    const img = await fetchImage(c.preview_url);
-    const line = story.lines.find((l) => l.id === c.script_line_id);
-    const v = await generateJSON<Vision>(run, {
-      purpose: `vision ${c.id}`,
-      system: SYSTEM,
-      prompt: `Story: ${story.summary_en}\nScript line this image should illustrate: ${line?.english ?? "(none)"}\nTrack: ${c.track}. Image title from source: "${c.title}".`,
-      schema: VISION_SCHEMA,
-      images: [img],
-      timeoutMs: 15000,
-    });
-    const rel = Math.min(1, Math.max(0, Number(v.relevance) || 0));
-    return {
-      v: {
-        relevant: !!v.relevant,
-        relevance: rel,
-        watermark: !!v.watermark,
-        watermark_text: v.watermark_text ?? null,
-        likely_ai: !!v.likely_ai,
-        clarity: Math.min(5, Math.max(1, Math.round(Number(v.clarity) || 3))),
-        description: String(v.description ?? "").slice(0, 200),
-        note: v.note ?? null,
+const BATCH_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    items: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: { id: { type: "STRING" }, ...(VISION_SCHEMA.properties as Record<string, unknown>) },
+        required: ["id", "relevant", "relevance", "watermark", "likely_ai", "clarity", "description"],
       },
-      why: null,
-    };
+    },
+  },
+  required: ["items"],
+};
+
+const norm = (v: Vision): Vision => ({
+  relevant: !!v.relevant,
+  relevance: Math.min(1, Math.max(0, Number(v.relevance) || 0)),
+  watermark: !!v.watermark,
+  watermark_text: v.watermark_text ?? null,
+  likely_ai: !!v.likely_ai,
+  clarity: Math.min(5, Math.max(1, Math.round(Number(v.clarity) || 3))),
+  description: String(v.description ?? "").slice(0, 200),
+  note: v.note ?? null,
+});
+
+/**
+ * Vision check for the top images in ONE LLM request (a single call keeps us inside per-minute rate limits
+ * and cuts latency). Returns a result per candidate id: the verdict, or null plus the reason it could not run.
+ */
+export async function visionCheckBatch(run: Run, cands: Candidate[], story: Understanding): Promise<Map<string, { v: Vision | null; why: string | null }>> {
+  const out = new Map<string, { v: Vision | null; why: string | null }>();
+  const fetched = await Promise.all(
+    cands.map(async (c) => {
+      if (!c.preview_url) return { c, img: null, why: "no preview image to inspect" };
+      try {
+        return { c, img: await fetchImage(c.preview_url), why: null };
+      } catch (e) {
+        return { c, img: null, why: e instanceof Error ? e.message : String(e) };
+      }
+    }),
+  );
+  for (const f of fetched) if (!f.img) out.set(f.c.id, { v: null, why: f.why });
+  const ok = fetched.filter((f): f is { c: Candidate; img: { mime: string; data: string }; why: null } => !!f.img);
+  if (!ok.length) return out;
+  try {
+    const desc = ok
+      .map((f, i) => {
+        const line = story.lines.find((l) => l.id === f.c.script_line_id);
+        return `Image ${i + 1}: id="${f.c.id}" track=${f.c.track} source title="${f.c.title.slice(0, 100)}" script line to illustrate: ${line?.english ?? "(none)"}`;
+      })
+      .join("\n");
+    const res = await generateJSON<{ items?: (Vision & { id: string })[] }>(run, {
+      purpose: `vision batch (${ok.length} images)`,
+      system: SYSTEM + "\nYou receive several images in order. Return one entry per image with the id given.",
+      prompt: `Story: ${story.summary_en}\n\n${desc}`,
+      schema: BATCH_SCHEMA,
+      images: ok.map((f) => f.img),
+      timeoutMs: 30000,
+    });
+    const byId = new Map((res.items ?? []).map((r) => [String(r.id), r]));
+    for (const f of ok) {
+      const r = byId.get(f.c.id);
+      out.set(f.c.id, r ? { v: norm(r), why: null } : { v: null, why: "vision model returned no verdict for this image" });
+    }
   } catch (e) {
-    return { v: null, why: e instanceof Error ? e.message : String(e) };
+    const why = e instanceof Error ? e.message : String(e);
+    for (const f of ok) out.set(f.c.id, { v: null, why });
   }
+  return out;
 }

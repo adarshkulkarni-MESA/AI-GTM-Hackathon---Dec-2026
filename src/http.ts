@@ -48,7 +48,9 @@ export async function fetchJson<T>(
       });
       if (res.status === 429) {
         const ra = Number(res.headers.get("retry-after"));
-        lastErr = new HttpError("rate_limited", "HTTP 429 (rate limited)", 429);
+        // Keep the provider's quota message (which quota, which model): it is the difference between "wait a minute" and "daily cap".
+        const detail = (await res.text().catch(() => "")).replace(/\s+/g, " ").match(/"message":\s*"([^"]{0,260})/)?.[1] ?? "";
+        lastErr = new HttpError("rate_limited", `HTTP 429 (rate limited)${detail ? `: ${detail}` : ""}`, 429);
         if (attempt < retries) {
           await sleep(Math.min(Number.isFinite(ra) && ra > 0 ? ra * 1000 : 800, 1500));
           continue;

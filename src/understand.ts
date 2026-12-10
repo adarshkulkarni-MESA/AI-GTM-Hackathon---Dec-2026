@@ -1,4 +1,15 @@
 import { todayIST } from "./config.js";
+
+/** Weekday calendar for the last 7 days (IST) so "Thursday"/"last night" resolve to a real date. */
+function calendar(now = new Date()): string {
+  const out: string[] = [];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(now.getTime() - i * 86400000);
+    const day = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Kolkata", weekday: "long" }).format(d);
+    out.push(`${day}=${todayIST(d)}${i === 0 ? " (today)" : ""}`);
+  }
+  return out.join(", ");
+}
 import { generateJSON } from "./llm.js";
 import type { Run } from "./trace.js";
 import type { QuerySpec, ScriptLine, Understanding } from "./types.js";
@@ -43,6 +54,7 @@ const SYSTEM = `You are the story-understanding step of a news-visuals agent for
 You read a breaking-news script (any Indian language, or English) and return strict JSON.
 Rules:
 - Use ONLY facts present in the script. Never add names, numbers, causes or places that are not in it. If something is not stated, return null (or an empty list).
+- "where" is a concise place name (city/locality/landmark, at most 8 words), not a full sentence.
 - "when" is the time exactly as the script states it (e.g. "this morning", "10 Dec 2026"); null if absent.
 - "incident_date" is YYYY-MM-DD: the date the incident happened. Resolve "today", "this morning", "last night" etc. against today's date given in the prompt; use an explicit date if the script has one; null if you cannot tell. Never guess.
 - Split the script into numbered lines (ids start at 1). Keep "original" verbatim; "english" is a faithful translation.
@@ -72,7 +84,7 @@ export async function understand(run: Run, script: string, languageHint?: string
   const raw = await generateJSON<Record<string, unknown>>(run, {
     purpose: "understand script",
     system: SYSTEM,
-    prompt: `Today's date in India: ${todayIST()}.${languageHint ? ` The user says the script language is: ${languageHint}.` : ""}\n\nSCRIPT:\n"""\n${script}\n"""`,
+    prompt: `Today's date in India: ${todayIST()}. Calendar (IST): ${calendar()}. A weekday name in the script means the most recent such day INCLUDING today (so a script saying "on Thursday" written on a Thursday means today). "Last night" / "Wednesday night" means the evening of that calendar date.${languageHint ? ` The user says the script language is: ${languageHint}.` : ""}\n\nSCRIPT:\n"""\n${script}\n"""`,
     schema: UNDERSTAND_SCHEMA,
   });
   const code = String(raw.language_code ?? "en").trim() || "en";

@@ -1,6 +1,7 @@
 import { config, llmProvider, todayIST } from "./config.js";
 import { HttpError } from "./http.js";
 import { score } from "./rank.js";
+import { screenIncidentItems } from "./relevance.js";
 import { applyVision, decide, LABEL_EMOJI, LABEL_NAME } from "./rules.js";
 import { searchCommons } from "./sources/commons.js";
 import { searchExa } from "./sources/exa.js";
@@ -9,7 +10,7 @@ import { searchYouTube } from "./sources/youtube.js";
 import type { Run } from "./trace.js";
 import type { Candidate, Decision, Evidence, LlmStats, QuerySpec, ReasonCode, SourceHealth, SourceStatus, StepState, Understanding } from "./types.js";
 import { understand } from "./understand.js";
-import { visionCheck } from "./vision.js";
+import { visionCheckBatch } from "./vision.js";
 
 export const DISCLAIMER = "Rights labels are indicative, not legal advice. A human editor reviews every visual before publishing.";
 
@@ -175,9 +176,18 @@ export async function runPipeline(run: Run, input: { script: string; language?: 
 
   // 1. UNDERSTAND
   const story = await run.step("understand", () => understand(run, input.script, input.language));
-  const incidentDateAssumed = !story.incident_date;
-  const incidentDate = story.incident_date ?? todayIST();
-  if (incidentDateAssumed) run.event("understand", `script gave no resolvable incident date; assuming today (${incidentDate} IST)`);
+  // The product is for same-day news: an incident date more than 2 days back (or in the future) is treated as a mis-read.
+  const today = todayIST();
+  const floor = todayIST(new Date(Date.now() - 2 * 86400000));
+  let incidentDate = story.incident_date;
+  if (incidentDate && (incidentDate < floor || incidentDate > today)) {
+    run.event("understand", `incident date ${incidentDate} is outside the same-day window (${floor}..${today}); treating it as a mis-read and assuming today`);
+    incidentDate = null;
+    story.incident_date = null;
+  }
+  const incidentDateAssumed = !incidentDate;
+  incidentDate = incidentDate ?? today;
+  if (incidentDateAssumed) run.event("understand", `script gave no usable incident date; assuming today (${incidentDate} IST)`);
 
   // 2. SEARCH (both tracks in parallel; a failed source is skipped and shown, never mocked)
   const evidence: Evidence[] = [];
@@ -208,7 +218,7 @@ export async function runPipeline(run: Run, input: { script: string; language?: 
       const inc = story.incident_queries.slice(0, 2);
       const ctx = story.context_queries.slice(0, 1);
       jobs.push(
-        runSource(run, "YouTube (CC)", "incident", (q) => searchYouTube(q, "incident"), inc),
+        runSource(run, "YouTube (CC)", "incident", (q) => searchYouTube(q, "incident", incidentDate), inc),
         runSource(run, "YouTube (CC) context", "context", (q) => searchYouTube(q, "context"), ctx),
       );
     } else run.addSource({ name: "YouTube (CC)", track: "incident", status: "skipped", count: 0, ms: 0, note: "skipped: no YOUTUBE_API_KEY" });
@@ -262,9 +272,25 @@ export async function runPipeline(run: Run, input: { script: string; language?: 
       .sort((a, b) => b.scores!.rank - a.scores!.rank)
       .slice(0, 5);
     run.event("verify", `vision check on top ${top.length} images (of ${unique.filter((c) => c.kind === "image" && !c.decision!.reject).length} surviving images)`);
-    const results = await Promise.all(top.map((c) => visionCheck(run, c, story)));
-    top.forEach((c, i) => {
-      const { v, why } = results[i]!;
+    // Reject-only relevance screen for neural-search (Exa) items, in parallel with the vision calls.
+    const webItems = unique.filter((c) => c.found_via.source === "Exa" && !c.decision!.reject);
+    const [results, screen] = await Promise.all([visionCheckBatch(run, top, story), screenIncidentItems(run, story, webItems)]);
+    for (const c of webItems) {
+      const r = screen?.get(c.id);
+      if (!screen) {
+        // Could not verify relevance: web results can never stay above "needs review".
+        if (c.decision!.label === "green") {
+          c.decision = { ...c.decision!, label: "yellow", rule: `${c.decision!.rule}+V5`, reason: `${c.decision!.reason} Downgraded to Needs review: relevance to this incident could not be verified.` };
+          c.trace.push({ t: now(run), step: "verify", msg: "relevance screen unavailable → downgraded to Needs review" });
+        }
+      } else if (!r || !r.relevant) {
+        const why = r?.reason || "not judged relevant to this incident";
+        c.decision = { label: null, reject: "UNRELATED", rule: "V5", reason: `Relevance screen: ${why}`, use_mode: null, credit_line: null };
+        c.trace.push({ t: now(run), step: "verify", msg: `relevance screen: ${why} → REJECTED UNRELATED` });
+      } else c.trace.push({ t: now(run), step: "verify", msg: `relevance screen: relevant (${r.reason})` });
+    }
+    top.forEach((c) => {
+      const { v, why } = results.get(c.id) ?? { v: null, why: "no vision result" };
       if (!v) {
         c.vision_note = why;
         c.trace.push({ t: now(run), step: "verify", msg: `vision check could not run (${why}); label unchanged and the editor must eyeball it` });
@@ -285,7 +311,7 @@ export async function runPipeline(run: Run, input: { script: string; language?: 
     // Weak text match + no vision evidence: not shown as usable. It stays visible in Rejected with the reason.
     for (const c of unique) {
       c.scores = score(c, story);
-      if (!c.decision!.reject && !c.vision && !c.planted && c.decision!.rule !== "R5" && c.scores.relevance < 0.15) {
+      if (!c.decision!.reject && !c.vision && !c.planted && /^(Openverse|Wikimedia)/.test(c.found_via.source) && c.scores.relevance < 0.15) {
         c.decision = { label: null, reject: "UNRELATED", rule: "V0", reason: `Text match to the script is too weak (${c.scores.relevance.toFixed(2)}): neither the title nor the description reflects the query "${c.found_via.query}".`, use_mode: null, credit_line: null };
         c.trace.push({ t: now(run), step: "verify", msg: `${c.decision.reason} → REJECTED UNRELATED` });
       }

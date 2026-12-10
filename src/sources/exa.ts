@@ -1,4 +1,4 @@
-import { config, startOfTodayISTIso } from "../config.js";
+import { config, incidentWindowStartIso } from "../config.js";
 import { fetchJson } from "../http.js";
 import { hostOf, isGovHost } from "../rules.js";
 import type { Candidate, Evidence, QuerySpec, Understanding } from "../types.js";
@@ -32,7 +32,7 @@ const handleOf = (u: string) => {
   }
 };
 
-async function exa(query: string, extra: Record<string, unknown>): Promise<ExaResult[]> {
+async function exa(query: string, startIso: string, extra: Record<string, unknown>): Promise<ExaResult[]> {
   const { json } = await fetchJson<ExaResp>("https://api.exa.ai/search", {
     method: "POST",
     headers: { "x-api-key": config.exaKey! },
@@ -40,7 +40,7 @@ async function exa(query: string, extra: Record<string, unknown>): Promise<ExaRe
       query,
       type: "auto",
       numResults: 8,
-      startPublishedDate: startOfTodayISTIso(), // today 00:00 IST: nothing older can be about today's incident
+      startPublishedDate: startIso, // 00:00 IST on the incident date (normally today): nothing older can be about this incident
       contents: { text: { maxCharacters: 280 } },
       ...extra,
     },
@@ -103,6 +103,7 @@ export function classifyExa(results: ExaResult[], q: string, line_id: number | n
 export async function searchExa(story: Understanding): Promise<{ cands: Candidate[]; evidence: Evidence[]; ms: number; calls: number }> {
   const t0 = Date.now();
   const where = story.where ?? "";
+  const startIso = incidentWindowStartIso(story.incident_date);
   const iq = story.incident_queries;
   const jobs: { q: string; line: number | null; extra: Record<string, unknown> }[] = [
     { q: iq[0]?.q ?? `${story.what ?? ""} ${where}`, line: iq[0]?.line_id ?? null, extra: { includeDomains: SOCIAL_DOMAINS } },
@@ -110,7 +111,7 @@ export async function searchExa(story: Understanding): Promise<{ cands: Candidat
     { q: `${story.official_bodies[0] ?? "official statement"} ${where} ${iq[0]?.q ?? ""}`.trim(), line: null, extra: { includeDomains: ["gov.in", "nic.in", "pib.gov.in"] } },
     { q: `${story.what ?? story.summary_en} ${where}`.trim(), line: null, extra: {} }, // evidence: is the incident real and reported today?
   ];
-  const settled = await Promise.allSettled(jobs.map((j) => exa(j.q, j.extra).then((r) => classifyExa(r, j.q, j.line))));
+  const settled = await Promise.allSettled(jobs.map((j) => exa(j.q, startIso, j.extra).then((r) => classifyExa(r, j.q, j.line))));
   const ok = settled.filter((s): s is PromiseFulfilledResult<ReturnType<typeof classifyExa>> => s.status === "fulfilled");
   if (!ok.length) throw (settled.find((s) => s.status === "rejected") as PromiseRejectedResult).reason;
   return { cands: ok.flatMap((s) => s.value.cands), evidence: ok.flatMap((s) => s.value.evidence), ms: Date.now() - t0, calls: jobs.length };
