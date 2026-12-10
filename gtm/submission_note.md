@@ -27,12 +27,16 @@ Labels come only from the deterministic rule engine (`src/rules.ts`); the LLM ca
 ## Evidence it works (live, 10 Dec 2026)
 Three real incidents (EN Delhi fire, HI Lucknow fire, KN Devanahalli bus accident). Runs complete in 7–40 s (7 s typical; slower when the LLM provider throttles). Delhi run: 67 found → 63 unique → 16 kept (14 ready, 2 review) → 37 rejected; 0 openly licensed incident visuals (expected). 3 LLM calls, ≈ ₹0.3–0.6 per run.
 
+## Hand-judged proof (13 real stories, EN/HI/KN)
+Planted old image rejected `OLD_EVENT` in **13/13** runs; 39/40 sampled rejections correct; precision of the kept list **43 % → 71 %** after fixes (6 re-run stories; small N; judged by Claude, not an editor). Details and caveats: `gtm/eval_results.md`. No editor quote yet.
+
 ## Known limits (honest)
 1. **No openly licensed incident visuals** appear for same-day stories. That is the design truth, not a bug.
 2. **YouTube CC rarely has same-day incident footage.** Live runs on 3 real incidents returned 0 CC videos in the incident window; context CC videos come back but are mostly unrelated and are rejected as UNRELATED. Treat YouTube as a long-tail source, not a main one.
 3. **Exa returned no X/Instagram/Facebook posts** for today's incidents (YouTube and Telegram only), so eyewitness 🟡 links are sparse. Rejections of news-channel videos are real and visible.
 4. **Vision runs on the best ~18–30 survivors** (not literally every candidate; the rest are cut by the text/rights floor first). A re-uploaded old image with a fresh date would pass the date check (reverse-image search is future work).
-5. **Gemini rate limits:** bursts of runs can be throttled (we back off and fall back across models). Results are **cached by script hash for 60 min**; run `node scripts/prewarm.mjs <url> <folder>` before judging.
+5. **Gemini free tier ran out of daily quota while testing (500 requests/day per model).** Enable billing or add `ANTHROPIC_API_KEY` before judging.
+5b. **Gemini rate limits:** bursts of runs can be throttled (we back off and fall back across models). Results are **cached by script hash for 60 min**; run `node scripts/prewarm.mjs <url> <folder>` before judging.
 6. **Context quality is judged by a model, not an editor:** see `gtm/eval_results.md` for a hand-judged table and its caveats.
 7. Openverse gives no capture date, so context visuals show "date unknown" (not time-sensitive).
 8. Run history in Neon; no authentication yet (prototype). Deployed on Vercel.
