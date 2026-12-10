@@ -15,11 +15,11 @@
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.2",
+    "@types/express": "^4.17.25",
+    "@types/node": "^22.20.7",
     "express": "^4.22.3"
   },
   "devDependencies": {
-    "@types/express": "^4.17.25",
-    "@types/node": "^22.20.7",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   }
