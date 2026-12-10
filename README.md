@@ -39,7 +39,7 @@ LLM model: `gemini-flash-lite-latest` with automatic fallback to other Gemini mo
 See [`gtm/`](gtm/README.md): company, personas, four dials, pricing hypothesis, 30/60/90, metrics, risks, 2-minute demo script, judge Q&A, submission note.
 
 ## Known limits
-- Without Exa/YouTube keys the incident track is empty; the UI says so honestly. YouTube is built but not verified live (no key yet).
+- Without Exa/YouTube keys the incident track is empty; the UI says so honestly. YouTube CC was verified live on 10 Dec 2026 (key valid; videos confirmed `creativeCommon` via `videos.list`). On real same-day incidents it returned 0 CC videos in the incident window, which the UI shows as ok / 0 results, not as a failure.
 - Exa returned no X/Instagram/Facebook posts for today's incidents (YouTube + Telegram only).
 - Gemini can throttle bursts (back-off + model fallback built in); space demo runs ~30 s apart.
 - Wikimedia Commons may rate-limit shared/cloud IPs (shown as "rate-limited (429)").

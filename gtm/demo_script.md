@@ -7,7 +7,7 @@
 
 ## 0:15–1:15 · Live run (60 s)
 1. Click **Delhi bakery fire (EN)**. Tick **Plant old test image**. Press **Ctrl/Cmd + Enter**.
-2. **While it runs:** point at the **stepper** (Understand → Search → Rights → Verify → Final, with milliseconds) and the **source-health strip** ("Exa, Openverse, Wikimedia are live; YouTube is skipped because we have no key; nothing is mocked").
+2. **While it runs:** point at the **stepper** (Understand → Search → Rights → Verify → Final, with milliseconds) and the **source-health strip** ("Exa, Openverse, Wikimedia are live; YouTube CC returned 0 same-day Creative Commons videos for this incident and says so; nothing is mocked").
 3. **When it lands (about 8 s):** read the summary card (what / where / when, language). Point at the **run dashboard**: "67 found, 63 unique, 16 kept, 37 rejected; 88% of what we kept is safe without review."
 4. **Honest empty state:** "No openly licensed incident visuals exist for a same-day fire. That is the truth, and the tool says so. What we have is **context** you can use now: the place, fire engines, police."
 5. **Needs review (🟡):** open the tab. A 🟡 appears when a source returns an NC/ND-licensed image or a link-only social post, and **that depends on the story**: some runs have none (the Delhi run on 10 Dec had 0–2). If there is one, show its reason, tick it, type your name, **Approve** ("name and time are recorded"). If there is none, say so, and re-run once with the Kannada chip or open an earlier run from **Run history** that has one. Do not pretend.

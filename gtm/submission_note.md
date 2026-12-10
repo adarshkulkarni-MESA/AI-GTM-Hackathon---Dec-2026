@@ -1,6 +1,6 @@
 # submission_note.md
 
-**Project:** Internet Assets for Magicroll AI · **Quest 01** · **Level reached: 3** (Fetch → Filter → Verify + ops), with the Exa connector verified live; the YouTube connector is built but **not verified live** (no API key).
+**Project:** Internet Assets for Magicroll AI · **Quest 01** · **Level reached: 3** (Fetch → Filter → Verify + ops), with the Exa and YouTube connectors both verified live.
 
 ## What it does
 Paste a same-day news script (any Indian language) → finds real visuals live → rule engine labels rights (🟢 free · 🔵 free with credit · 🟡 needs review) → rejects unsafe items with a reason → returns the list with credit lines, a Why? trace, an audit report and an export for Magicroll.
@@ -11,7 +11,7 @@ Paste a same-day news script (any Indian language) → finds real visuals live �
 | Openverse API | Context | Live, no key |
 | Wikimedia Commons API | Context | Live, no key (rate-limits some shared IPs) |
 | Exa `/search` (from 00:00 IST on the incident date) | Incident: official releases, social/Telegram/YouTube links, and same-day articles as **evidence only** | Live (key supplied) |
-| YouTube Data API v3 (`videoLicense=creativeCommon`, confirmed with `videos.list`) | Incident + context video | **Built; not run live: no API key** |
+| YouTube Data API v3 (`videoLicense=creativeCommon`, confirmed with `videos.list`) | Incident + context video | Live (key supplied). Returns CC-confirmed videos for context queries; 0 for same-day incidents so far |
 | Flickr | Optional | Not built |
 
 ## Tools
@@ -25,7 +25,7 @@ Three real incidents (EN Delhi fire, HI Lucknow fire, KN Devanahalli bus acciden
 
 ## Known limits (honest)
 1. **No openly licensed incident visuals** appear for same-day stories. That is the design truth, not a bug.
-2. **YouTube not live-tested** (no key). Code path is covered by review only; the Exa classification path is tested with fixtures and live.
+2. **YouTube CC rarely has same-day incident footage.** Live runs on 3 real incidents returned 0 CC videos in the incident window; context CC videos come back but are mostly unrelated and are rejected as UNRELATED. Treat YouTube as a long-tail source, not a main one.
 3. **Exa returned no X/Instagram/Facebook posts** for today's incidents (YouTube and Telegram only), so eyewitness 🟡 links are sparse. Rejections of news-channel videos are real and visible.
 4. **Vision runs on the top 5 images only;** others rely on a text-match floor. A re-uploaded old image with a fresh date would pass the date check (reverse-image search is future work).
 5. **Gemini rate limits:** bursts of runs can be throttled (we back off and fall back across models); space demo runs ~30 s apart.

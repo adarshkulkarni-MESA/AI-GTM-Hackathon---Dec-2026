@@ -23,7 +23,7 @@ Pay-per-run in credits (hypothesis: ~2 credits ≈ ₹20 on Spark; our cost ≈ 
 Regional digital news desks already on Magicroll for bulletins: daily pain, no new workflow, an approver (P3) in the same company, and Hindi/Kannada already tested on same-day stories. Then creators via a free rights-checker and tutorials.
 
 **8. What would you build next?**
-(1) A live YouTube Creative Commons connector with a production quota (built, needs a key and live verification); (2) reverse-image/first-seen checks for re-uploaded old images; (3) per-desk blocklists/allowlists and policy presets for legal heads; (4) direct timeline insertion in the Magicroll editor with credit lines burned into the end card; (5) more regional-language query tuning, based on beta feedback.
+(1) A higher YouTube API quota for production (the connector is live-verified, but the default 10,000 units/day allows only ~100 searches a day); (2) reverse-image/first-seen checks for re-uploaded old images; (3) per-desk blocklists/allowlists and policy presets for legal heads; (4) direct timeline insertion in the Magicroll editor with credit lines burned into the end card; (5) more regional-language query tuning, based on beta feedback.
 
 ### Hard ones, honest answers
 - *"Isn't this just image search?"* No. The value is the **rules, rejections and audit trail**; search is the easy part.
