@@ -12,6 +12,8 @@ const KEEP = 20;
 const sql = config.databaseUrl ? neon(config.databaseUrl) : null;
 
 export interface StoredRun {
+  cache_key?: string;
+  saved_at?: string;
   snapshot: RunSnapshot;
   result: AssetsResult | null;
   script: string;
@@ -56,6 +58,9 @@ const loadLocal = (id: string): StoredRun | null => {
 };
 
 /** Mid-run snapshot for the live stepper on serverless hosts (no shared memory between instances). Never overwrites a finished run. */
+let schemaReady: Promise<void> | null = null;
+const ensureSchema = (): Promise<void> => (sql ? (schemaReady ??= sql`ALTER TABLE runs ADD COLUMN IF NOT EXISTS cache_key text`.then(() => undefined).catch(() => undefined)) : Promise.resolve());
+
 export async function saveProgress(s: StoredRun): Promise<void> {
   if (!sql) return;
   try {
@@ -65,11 +70,13 @@ export async function saveProgress(s: StoredRun): Promise<void> {
 }
 
 export async function saveRun(s: StoredRun): Promise<void> {
+  s.saved_at = new Date().toISOString();
   try { saveLocal(s); } catch { /* read-only filesystem on serverless hosts; Neon is the store there */ }
   if (!sql) return;
   try {
-    await sql`INSERT INTO runs (run_id, script, snapshot, result) VALUES (${s.snapshot.run_id}, ${s.script}, ${JSON.stringify(s.snapshot)}::jsonb, ${s.result ? JSON.stringify(s.result) : null}::jsonb)
-              ON CONFLICT (run_id) DO UPDATE SET snapshot = EXCLUDED.snapshot, result = EXCLUDED.result`;
+    await ensureSchema();
+    await sql`INSERT INTO runs (run_id, script, snapshot, result, cache_key) VALUES (${s.snapshot.run_id}, ${s.script}, ${JSON.stringify(s.snapshot)}::jsonb, ${s.result ? JSON.stringify(s.result) : null}::jsonb, ${s.cache_key ?? null})
+              ON CONFLICT (run_id) DO UPDATE SET snapshot = EXCLUDED.snapshot, result = EXCLUDED.result, cache_key = COALESCE(EXCLUDED.cache_key, runs.cache_key)`;
     dbStatus.lastError = null;
   } catch (e) {
     dbStatus.lastError = e instanceof Error ? e.message : String(e);
@@ -114,4 +121,27 @@ export async function listRuns(): Promise<RunSummary[]> {
     .sort((a, b) => b.started_at.localeCompare(a.started_at))
     .slice(0, KEEP);
   } catch { return []; }
+}
+
+/** A finished run for the same script + options, newer than maxAgeMin. Used to answer repeat requests instantly (and spend no API quota). */
+export async function findCached(key: string, maxAgeMin: number): Promise<{ run: StoredRun; age_s: number } | null> {
+  if (sql) {
+    try {
+      await ensureSchema();
+      const rows = (await sql`SELECT script, snapshot, result, cache_key, extract(epoch from (now() - created_at))::int AS age FROM runs
+                              WHERE cache_key = ${key} AND result IS NOT NULL AND created_at > now() - make_interval(mins => ${maxAgeMin}) ORDER BY created_at DESC LIMIT 1`) as { script: string; snapshot: RunSnapshot; result: AssetsResult; cache_key: string; age: number }[];
+      if (rows[0]) return { run: { script: rows[0].script, snapshot: rows[0].snapshot, result: rows[0].result, cache_key: key }, age_s: rows[0].age };
+    } catch (e) {
+      dbStatus.lastError = e instanceof Error ? e.message : String(e);
+    }
+  }
+  try {
+    if (!existsSync(DIR)) return null;
+    for (const f of readdirSync(DIR).filter((x) => x.endsWith(".json"))) {
+      const r = JSON.parse(readFileSync(join(DIR, f), "utf8")) as StoredRun;
+      const ageS = r.saved_at ? (Date.now() - new Date(r.saved_at).getTime()) / 1000 : Infinity;
+      if (r.cache_key === key && r.result && ageS <= maxAgeMin * 60) return { run: r, age_s: Math.round(ageS) };
+    }
+  } catch { /* no local cache */ }
+  return null;
 }

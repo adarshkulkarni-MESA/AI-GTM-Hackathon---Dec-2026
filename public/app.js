@@ -91,6 +91,13 @@ function render(d) {
     <div class="stat"><b>${S.incident_ready}</b><span>openly usable incident visuals</span></div>
     <div class="stat wide"><div class="funnel"><b>${S.candidates_found}</b> found <span class="arr">→</span> <b>${S.unique}</b> unique <span class="arr">→</span> <b>${S.kept}</b> kept <span class="arr">→</span> <b>${S.ready}</b> ready · <b>${S.needs_review}</b> review · <b>${S.rejected}</b> rejected</div></div>
     <div class="stat wide"><span>Rejections by reason</span><div class="bars">${reasons.length ? reasons.map(([k, n]) => `<div class="bar"><span>${esc(k)}</span><i style="width:${Math.round((n / maxR) * 100)}%"></i><b>${n}</b></div>`).join("") : '<span class="muted">none</span>'}</div></div>`;
+  const pr = d.permission_requests || [];
+  $("permreq").innerHTML = pr.length ? `<div class="card"><h2>No openly usable incident visual yet: ask for permission</h2>
+    <p class="muted">Drafts built only from what we found (owner, link, date). Fill the [brackets], send, and wait for a yes before using anything.</p>
+    ${pr.map((p, i) => `<details class="pr"><summary><b>${esc(p.to)}</b> · ${esc(p.how_to_reach)}</summary>
+      <div class="meta"><a href="${esc(safeUrl(p.item_url))}" target="_blank" rel="noopener noreferrer">${esc(p.item_url)}</a></div>
+      <pre id="pr-${i}">Subject: ${esc(p.subject)}\n\n${esc(p.body)}</pre><button data-pr="${i}">Copy message</button></details>`).join("")}</div>` : "";
+  $("permreq").querySelectorAll("[data-pr]").forEach((b) => (b.onclick = () => copy($(`pr-${b.dataset.pr}`).textContent, b)));
   $("banner").textContent = d.notes.join(" ");
   $("banner").classList.toggle("hidden", !d.notes.length);
   tab = ready().length || !review().length ? "ready" : "review";

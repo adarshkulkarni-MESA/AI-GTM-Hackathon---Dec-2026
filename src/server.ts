@@ -1,10 +1,11 @@
 import express from "express";
 import { join } from "node:path";
-import { config, llmProvider, todayIST } from "./config.js";
+import { config, llmProvider, llmProviders, todayIST } from "./config.js";
 import { auditHtml, auditMarkdown, csv, magicrollContract, notifySlack } from "./exports.js";
 import { fetchJson } from "./http.js";
 import { runPipeline, type AssetsResult } from "./pipeline.js";
-import { dbStatus, listRuns, loadRun, saveProgress, saveRun } from "./store.js";
+import { createHash } from "node:crypto";
+import { dbStatus, findCached, listRuns, loadRun, saveProgress, saveRun } from "./store.js";
 import { Run } from "./trace.js";
 
 const app = express();
@@ -19,7 +20,7 @@ const live = new Map<string, Run>(); // in-flight + just-finished runs, for the 
  * GET /api/v1/runs/:id/status for the live stepper while this request is open.
  */
 app.post("/api/v1/assets", async (req, res) => {
-  const { script, language, max_items, run_id, plant_old } = (req.body ?? {}) as Record<string, unknown>;
+  const { script, language, max_items, run_id, plant_old, refresh } = (req.body ?? {}) as Record<string, unknown>;
   if (typeof script !== "string" || script.trim().length < 20) {
     res.status(400).json({ error: "bad_request", message: "`script` (string, at least 20 characters) is required" });
     return;
@@ -29,6 +30,17 @@ app.post("/api/v1/assets", async (req, res) => {
     return;
   }
   const max = Math.min(40, Math.max(1, Number.isFinite(Number(max_items)) ? Number(max_items) : 16));
+  // Cache by script hash: the same script + options within 60 minutes (same IST day) is answered from the stored run.
+  // It costs no API quota and takes ~1 s, which makes demos and judging reliable. Send {"refresh": true} to force a fresh run.
+  const cacheKey = createHash("sha256").update(JSON.stringify({ s: script.trim(), l: typeof language === "string" ? language : null, m: max, p: plant_old === true, d: todayIST() })).digest("hex");
+  if (refresh !== true) {
+    const hit = await findCached(cacheKey, 60);
+    if (hit?.run.result) {
+      const mins = Math.max(1, Math.round(hit.age_s / 60));
+      const r = { ...hit.run.result, cache: { hit: true as const, source_run_id: hit.run.snapshot.run_id, age_s: hit.age_s }, notes: [`Served from cache: this exact script was run ${mins} min ago (run ${hit.run.snapshot.run_id}). Send "refresh": true to run it again live.`, ...hit.run.result.notes] };
+      return void res.json(r);
+    }
+  }
   const run = new Run(typeof run_id === "string" ? run_id : undefined);
   live.set(run.run_id, run);
   // Serverless: a status poll may hit another instance, so mirror progress into Neon while this request is open.
@@ -37,7 +49,7 @@ app.post("/api/v1/assets", async (req, res) => {
     const result: AssetsResult = await runPipeline(run, { script, language: typeof language === "string" ? language : undefined, max_items: max, plant_old: plant_old === true });
     run.finish();
     result.run.total_ms = run.snapshot().total_ms;
-    await saveRun({ snapshot: run.snapshot(), result, script });
+    await saveRun({ snapshot: run.snapshot(), result, script, cache_key: cacheKey });
     void notifySlack(result, `${req.protocol}://${req.get("host")}/?run=${run.run_id}`);
     res.json(result);
   } catch (e) {
@@ -127,11 +139,13 @@ app.get("/api/health", async (_req, res) => {
     probe("LLM (Gemini)", () => fetchJson("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1", { headers: { "x-goog-api-key": config.geminiKey! } }), config.geminiKey ? null : "GEMINI_API_KEY"),
     probe("Exa", () => fetchJson("https://api.exa.ai/search", { method: "POST", headers: { "x-api-key": config.exaKey! }, body: { query: "india news", numResults: 1 } }), config.exaKey ? null : "EXA_API_KEY"),
     probe("YouTube Data API", () => fetchJson(`https://www.googleapis.com/youtube/v3/i18nLanguages?part=snippet&key=${config.youtubeKey}`), config.youtubeKey ? null : "YOUTUBE_API_KEY"),
+    probe("Flickr", () => fetchJson(`https://api.flickr.com/services/rest/?method=flickr.test.echo&format=json&nojsoncallback=1&api_key=${config.flickrKey}`), config.flickrKey ? null : "FLICKR_API_KEY"),
     probe("Neon database", async () => { const r = await listRuns(); void r; if (dbStatus.lastError) throw new Error(dbStatus.lastError); }, config.databaseUrl ? null : "DATABASE_URL (using local JSON)"),
   ]);
   res.json({
     today_ist: todayIST(),
     llm_provider: llmProvider(),
+    llm_fallback: llmProviders()[1] ?? null,
     keys: { gemini: !!config.geminiKey, anthropic: !!config.anthropicKey, exa: !!config.exaKey, youtube: !!config.youtubeKey, flickr: !!config.flickrKey, slack: !!config.slackWebhook, database: !!config.databaseUrl },
     sources: results,
   });

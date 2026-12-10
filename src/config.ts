@@ -14,7 +14,6 @@ export const config = {
   geminiModel: env("GEMINI_MODEL") ?? "gemini-flash-lite-latest",
   anthropicKey: env("ANTHROPIC_API_KEY"),
   anthropicModel: env("ANTHROPIC_MODEL") ?? "claude-opus-5-5",
-  openaiKey: env("OPENAI_API_KEY"),
   exaKey: env("EXA_API_KEY"),
   youtubeKey: env("YOUTUBE_API_KEY"),
   flickrKey: env("FLICKR_API_KEY"),
@@ -28,7 +27,12 @@ export const config = {
   userAgent: "MagicrollInternetAssets/0.1 (hackathon prototype; rights-aware image search)",
 };
 
-/** Which LLM will be used, or null when no key is configured. */
+/** Providers with a key, in order of preference. The first is primary; the rest are real fallbacks. */
+export function llmProviders(): ("gemini" | "anthropic")[] {
+  return [...(config.geminiKey ? (["gemini"] as const) : []), ...(config.anthropicKey ? (["anthropic"] as const) : [])];
+}
+
+/** Which LLM will be used first, or null when no key is configured. */
 export function llmProvider(): "gemini" | "anthropic" | null {
   if (config.geminiKey) return "gemini";
   if (config.anthropicKey) return "anthropic";

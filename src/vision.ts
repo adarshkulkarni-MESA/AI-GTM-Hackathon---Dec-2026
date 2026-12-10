@@ -20,7 +20,8 @@ const VISION_SCHEMA = {
 };
 
 const SYSTEM = `You check one candidate image for a news-video editor. Judge only what is visible.
-- relevant/relevance (0 to 1): does the image plausibly illustrate the script line / story as CONTEXT (right place or kind of object) or as the incident itself? Unrelated subject = low.
+- relevant/relevance (0 to 1). BE STRICT. Rubric: 0.9-1.0 shows this exact incident; 0.7-0.8 same place AND same kind of event or object, usable as B-roll for the script line; 0.5-0.6 the right kind of object or event but a different or unidentifiable place; 0.3 only loosely related; 0.0-0.2 wrong subject. A generic building, office or signboard that does not show the topic of the script line scores at most 0.3. Do not score high just because a place name matches. Wrong subject type (e.g. a steam locomotive or a factory tour for a fire story) = below 0.2. If signage or a landmark clearly shows a DIFFERENT city than the story's, relevance is below 0.3. Company promo footage = below 0.2.
+- Some inputs are video thumbnails or social-post previews; judge the thumbnail as shown.
 - watermark: true only for a visible watermark, stock-agency mark or channel logo overlay (not signage inside the scene). watermark_text: the text if readable.
 - likely_ai: true only when there are clear signs of AI generation (melted text, impossible geometry, plastic skin, etc).
 - clarity: 1 (unusable blur) to 5 (sharp, well framed).
@@ -94,13 +95,13 @@ export async function visionCheckBatch(run: Run, cands: Candidate[], story: Unde
     const desc = ok
       .map((f, i) => {
         const line = story.lines.find((l) => l.id === f.c.script_line_id);
-        return `Image ${i + 1}: id="${f.c.id}" track=${f.c.track} source title="${f.c.title.slice(0, 100)}" script line to illustrate: ${line?.english ?? "(none)"}`;
+        return `Image ${i + 1}: id="${f.c.id}" track=${f.c.track} kind=${f.c.kind} source title="${f.c.title.slice(0, 100)}" script line to illustrate: ${line?.english ?? "(none)"}`;
       })
       .join("\n");
     const res = await generateJSON<{ items?: (Vision & { id: string })[] }>(run, {
       purpose: `vision batch (${ok.length} images)`,
       system: SYSTEM + "\nYou receive several images in order. Return one entry per image with the id given.",
-      prompt: `Story: ${story.summary_en}\n\n${desc}`,
+      prompt: `Story: ${story.summary_en}\nStory location: ${story.where ?? "not stated"}\n\n${desc}`,
       schema: BATCH_SCHEMA,
       images: ok.map((f) => f.img),
       timeoutMs: 30000,

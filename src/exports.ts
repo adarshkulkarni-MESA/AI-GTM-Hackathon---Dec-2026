@@ -52,6 +52,7 @@ export function auditMarkdown(r: AssetsResult, snap: RunSnapshot, script: string
   }
   L.push(`## Rejected (${r.rejected.length})`, ``, `| Reason | Title | Owner | Source | Explanation |`, `|---|---|---|---|---|`, ...r.rejected.map((x) => `| ${x.reason_code} | ${x.title.replace(/\|/g, "/")} | ${x.owner ?? "unknown"} | ${x.source_url} | ${x.explanation.replace(/\|/g, "/")} |`), ``);
   if (r.evidence.length) L.push(`## Evidence the incident is real (articles; never used as visuals)`, ``, ...r.evidence.map((e) => `- ${e.title} (${e.domain}${e.published ? ", " + e.published : ""}) ${e.url}`), ``);
+  if (r.permission_requests?.length) L.push(`## Permission-request drafts (no openly usable incident visual was found)`, ``, ...r.permission_requests.flatMap((p) => [`### To: ${p.to}`, `- How to reach: ${p.how_to_reach}`, `- Item: ${p.item_url}`, ``, "```", `Subject: ${p.subject}`, ``, p.body, "```", ``]));
   L.push(`## Run trace`, ``, ...snap.trace.map((t) => `- [${(t.t / 1000).toFixed(2)}s] ${t.step}: ${t.msg}`), ``);
   return L.join("\n");
 }

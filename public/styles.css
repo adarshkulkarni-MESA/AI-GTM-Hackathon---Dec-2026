@@ -83,3 +83,5 @@ body.embed .top,body.embed .input-card .small{display:none}body.embed main{margi
 .exports{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
 .sub{font-size:12.5px;margin-top:6px}
 @media(max-width:760px){.dash{grid-template-columns:repeat(2,1fr)}.stat.wide{grid-column:span 2}}
+
+.pr{border:1px solid #e3ddd0;border-radius:8px;padding:8px 12px;margin:8px 0;background:#fff}.pr summary{cursor:pointer}.pr pre{white-space:pre-wrap;font:inherit;background:#faf8f3;padding:10px;border-radius:6px}

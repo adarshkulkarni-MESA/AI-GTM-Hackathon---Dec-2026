@@ -1,12 +1,14 @@
 import { config, llmProvider, todayIST } from "./config.js";
 import { HttpError } from "./http.js";
-import { score } from "./rank.js";
+import { draftPermissionRequests, type PermissionRequest } from "./permission.js";
+import { placeMismatch, score } from "./rank.js";
 import { screenIncidentItems } from "./relevance.js";
-import { applyVision, decide, LABEL_EMOJI, LABEL_NAME } from "./rules.js";
+import { applyVision, creditLine, decide, LABEL_EMOJI, LABEL_NAME } from "./rules.js";
 import { searchCommons } from "./sources/commons.js";
 import { searchExa } from "./sources/exa.js";
+import { searchFlickr } from "./sources/flickr.js";
 import { searchOpenverse } from "./sources/openverse.js";
-import { searchYouTube } from "./sources/youtube.js";
+import { searchYouTube, searchYouTubeLinks } from "./sources/youtube.js";
 import type { Run } from "./trace.js";
 import type { Candidate, Decision, Evidence, LlmStats, QuerySpec, ReasonCode, SourceHealth, SourceStatus, StepState, Understanding } from "./types.js";
 import { understand } from "./understand.js";
@@ -76,6 +78,8 @@ export interface AssetsResult {
   visuals: VisualOut[];
   rejected: RejectedOut[];
   evidence: Evidence[];
+  permission_requests: PermissionRequest[]; // drafted only when no 🟢/🔵 incident visual exists
+  cache?: { hit: true; source_run_id: string; age_s: number };
   sources: SourceHealth[];
   stats: Stats;
   notes: string[];
@@ -215,13 +219,21 @@ export async function runPipeline(run: Run, input: { script: string; language?: 
       );
     } else run.addSource({ name: "Exa", track: "incident", status: "skipped", count: 0, ms: 0, note: "skipped: no EXA_API_KEY" });
     if (config.youtubeKey) {
-      const inc = story.incident_queries.slice(0, 2);
+      // Quota: every search costs 100 units of the default 10,000/day, so each run spends 3 searches (300 units).
+      const inc = story.incident_queries.slice(0, 1);
       const ctx = story.context_queries.slice(0, 1);
       jobs.push(
         runSource(run, "YouTube (CC)", "incident", (q) => searchYouTube(q, "incident", incidentDate), inc),
         runSource(run, "YouTube (CC) context", "context", (q) => searchYouTube(q, "context"), ctx),
+        runSource(run, "YouTube (any licence, link-only)", "incident", (q) => searchYouTubeLinks(q, incidentDate), inc),
       );
     } else run.addSource({ name: "YouTube (CC)", track: "incident", status: "skipped", count: 0, ms: 0, note: "skipped: no YOUTUBE_API_KEY" });
+    if (config.flickrKey) {
+      jobs.push(
+        runSource(run, "Flickr (CC)", "incident", (q) => searchFlickr(q, "incident", incidentDate), story.incident_queries.slice(0, 1)),
+        runSource(run, "Flickr (CC) context", "context", withBroadening((q) => searchFlickr(q, "context")), ctxQs.slice(0, 2)),
+      );
+    } else run.addSource({ name: "Flickr (CC)", track: "context", status: "skipped", count: 0, ms: 0, note: "skipped: no FLICKR_API_KEY" });
     return (await Promise.all(jobs)).flat();
   });
 
@@ -234,7 +246,7 @@ export async function runPipeline(run: Run, input: { script: string; language?: 
     for (const l of lists) {
       const c = l[i];
       if (!c) continue;
-      const keys = [normUrl(c.source_url), c.preview_url ? normUrl(c.preview_url) : ""].filter(Boolean);
+      const keys = [normUrl(c.source_url), c.preview_url ? normUrl(c.preview_url) : "", c.owner && c.kind === "image" ? `t:${c.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()}|${c.owner.toLowerCase()}` : ""].filter(Boolean);
       const hit = keys.map((k) => seen.get(k)).find(Boolean);
       if (hit) {
         dupes.push({ dup: c, of: hit });
@@ -262,19 +274,48 @@ export async function runPipeline(run: Run, input: { script: string; language?: 
         msg: d.reject ? `rule ${d.rule} → REJECTED ${d.reject}: ${d.reason}` : `rule ${d.rule} → ${LABEL_EMOJI[d.label!]} ${LABEL_NAME[d.label!]}: ${d.reason}`,
       });
       c.scores = score(c, story);
+      // Weak text match from the image/video libraries: not worth a vision call, and not shown as usable.
+      if (!d.reject && !c.planted && /^(Openverse|Wikimedia|YouTube)/.test(c.found_via.source) && c.kind !== "social_link" && c.scores.relevance < 0.2) {
+        c.decision = { label: null, reject: "UNRELATED", rule: "V0", reason: `Text match to the script is too weak (${c.scores.relevance.toFixed(2)}): neither the title nor the description reflects the query "${c.found_via.query}".`, use_mode: null, credit_line: null };
+        c.trace.push({ t: now(run), step: "rights", msg: `${c.decision.reason} → REJECTED UNRELATED` });
+      }
+      const pm = placeMismatch(c, story);
+      if (pm && !c.decision!.reject) c.trace.push({ t: now(run), step: "rights", msg: `place mismatch: the item names ${pm}, the story is in ${story.where}; ranked lower` });
     }
   });
 
-  // 5. VERIFY: vision on the top 5 surviving images only. It can only downgrade or reject.
+  // 5. VERIFY: vision on EVERY item that makes the shortlist (not just the top few). It can only downgrade or reject.
+  // Shortlist = best-ranked survivors (max 3 per owner) with a preview image: max_items + 6, so rejections can be backfilled.
+  let shortlisted = 0;
+  let survivingBefore = 0;
   await run.step("verify", async () => {
-    const top = unique
-      .filter((c) => c.kind === "image" && !c.decision!.reject && !c.planted)
-      .sort((a, b) => b.scores!.rank - a.scores!.rank)
-      .slice(0, 5);
-    run.event("verify", `vision check on top ${top.length} images (of ${unique.filter((c) => c.kind === "image" && !c.decision!.reject).length} surviving images)`);
-    // Reject-only relevance screen for neural-search (Exa) items, in parallel with the vision calls.
-    const webItems = unique.filter((c) => c.found_via.source === "Exa" && !c.decision!.reject);
-    const [results, screen] = await Promise.all([visionCheckBatch(run, top, story), screenIncidentItems(run, story, webItems)]);
+    const pool = unique.filter((c) => !c.decision!.reject && !c.planted && c.preview_url).sort((a, b) => b.scores!.rank - a.scores!.rank);
+    survivingBefore = unique.filter((c) => !c.decision!.reject && !c.planted).length;
+    const perOwnerCap = new Map<string, number>();
+    const shortlist = pool
+      .filter((c) => {
+        const k = (c.owner ?? c.id).toLowerCase();
+        const n = (perOwnerCap.get(k) ?? 0) + 1;
+        perOwnerCap.set(k, n);
+        return n <= 3;
+      })
+      .slice(0, Math.min(30, input.max_items + 6));
+    shortlisted = shortlist.length;
+    const batches: Candidate[][] = [];
+    for (let i = 0; i < shortlist.length; i += 8) batches.push(shortlist.slice(i, i + 8));
+    run.event("verify", `vision check on ${shortlist.length} shortlisted items in ${batches.length} batch(es) (${survivingBefore} survived the rights check)`);
+    // Reject-only relevance screen for web/social-link items (Exa, YouTube links), in parallel with the vision calls.
+    const webItems = unique.filter((c) => (c.found_via.source === "Exa" || (c.found_via.source === "YouTube" && c.kind === "social_link")) && !c.decision!.reject);
+    // Same-day articles are screened too: only those that actually report this incident count as corroboration (and as permission-request targets).
+    const evAsItems = evidence.map((e, i) => ({ id: `ev_${i}`, platform: e.domain, owner: e.domain, title: e.title, description: null, posted_at: e.published }) as unknown as Candidate);
+    const [batchResults, screen] = await Promise.all([Promise.all(batches.map((b) => visionCheckBatch(run, b, story))), screenIncidentItems(run, story, [...webItems, ...evAsItems])]);
+    if (screen) {
+      const keep = evidence.filter((_, i) => screen.get(`ev_${i}`)?.relevant);
+      if (keep.length !== evidence.length) run.event("verify", `evidence screen: kept ${keep.length} of ${evidence.length} same-day articles that actually report this incident`);
+      evidence.splice(0, evidence.length, ...keep);
+    }
+    const results = new Map<string, { v: import("./types.js").Vision | null; why: string | null }>();
+    for (const m of batchResults) for (const [k, v] of m) results.set(k, v);
     for (const c of webItems) {
       const r = screen?.get(c.id);
       if (!screen) {
@@ -289,12 +330,18 @@ export async function runPipeline(run: Run, input: { script: string; language?: 
         c.trace.push({ t: now(run), step: "verify", msg: `relevance screen: ${why} → REJECTED UNRELATED` });
       } else c.trace.push({ t: now(run), step: "verify", msg: `relevance screen: relevant (${r.reason})` });
     }
-    top.forEach((c) => {
+    for (const c of shortlist) {
+      if (c.decision!.reject) continue;
       const { v, why } = results.get(c.id) ?? { v: null, why: "no vision result" };
       if (!v) {
+        // Vision could not run on this item: it may stay in the list, but never as a ready (green/blue) item.
         c.vision_note = why;
-        c.trace.push({ t: now(run), step: "verify", msg: `vision check could not run (${why}); label unchanged and the editor must eyeball it` });
-        return;
+        const before = c.decision!;
+        if (before.label && before.label !== "yellow") {
+          c.decision = { ...before, label: "yellow", rule: `${before.rule}+V9`, reason: `${before.reason} Downgraded to Needs review: the image could not be checked (${why}).`, use_mode: "link_only", credit_line: creditLine(c, "yellow") };
+        }
+        c.trace.push({ t: now(run), step: "verify", msg: `vision check could not run (${why}) → Needs review; the editor must eyeball it` });
+        continue;
       }
       c.vision = v;
       const before = c.decision!;
@@ -307,20 +354,15 @@ export async function runPipeline(run: Run, input: { script: string; language?: 
           ? `vision: ${after.reason} → REJECTED ${after.reject}`
           : `vision: relevance ${v.relevance.toFixed(2)}, clarity ${v.clarity}/5, ${v.watermark ? "watermark" : "no watermark"}, ${v.likely_ai ? "AI signals" : "no AI signals"}${after.label !== before.label ? ` → downgraded to ${LABEL_NAME[after.label!]}` : " → kept"}`,
       });
-    });
-    // Weak text match + no vision evidence: not shown as usable. It stays visible in Rejected with the reason.
-    for (const c of unique) {
-      c.scores = score(c, story);
-      if (!c.decision!.reject && !c.vision && !c.planted && /^(Openverse|Wikimedia)/.test(c.found_via.source) && c.scores.relevance < 0.15) {
-        c.decision = { label: null, reject: "UNRELATED", rule: "V0", reason: `Text match to the script is too weak (${c.scores.relevance.toFixed(2)}): neither the title nor the description reflects the query "${c.found_via.query}".`, use_mode: null, credit_line: null };
-        c.trace.push({ t: now(run), step: "verify", msg: `${c.decision.reason} → REJECTED UNRELATED` });
-      }
     }
+    for (const c of unique) c.scores = score(c, story);
   });
 
   // 6-7. RANK + OUTPUT
   const result = await run.step("final", async (): Promise<AssetsResult> => {
-    const kept = unique.filter((c) => !c.decision!.reject).sort((a, b) => b.scores!.rank - a.scores!.rank);
+    // Only items that went through the vision check (or had it attempted) are listed, plus link-only posts with no preview image.
+    const checked = (c: Candidate) => !!c.vision || !!c.vision_note || (c.kind === "social_link" && !c.preview_url) || !!c.planted;
+    const kept = unique.filter((c) => !c.decision!.reject && checked(c)).sort((a, b) => b.scores!.rank - a.scores!.rank);
     const rejected = unique.filter((c) => c.decision!.reject);
     // Diversity: at most 3 visuals per owner so one photographer's burst of near-identical shots cannot fill the list.
     const perOwner = new Map<string, number>();
@@ -341,6 +383,7 @@ export async function runPipeline(run: Run, input: { script: string; language?: 
     ];
     const incidentReady = picked.filter((c) => c.track === "incident" && c.decision!.label !== "yellow").length;
     const notes: string[] = [];
+    notes.push(`Vision-checked ${shortlisted} shortlisted items (of ${survivingBefore} that passed the rights check); lower-ranked items were not shown.`);
     if (!incidentReady) notes.push("No openly licensed incident visuals exist yet. Showing official link-only sources + context visuals.");
     if (config.exaKey && evidence.length === 0) notes.push("No same-day article found by Exa that corroborates this incident. Treat the story as unverified.");
     if (!picked.length) notes.push("No usable visuals survived the rights check. See Rejected for why, and source health for missing sources.");
@@ -393,6 +436,7 @@ export async function runPipeline(run: Run, input: { script: string; language?: 
       })).map((v, i) => ({ ...v, rank: i + 1 })),
       rejected: rejectedOut,
       evidence: evidence.slice(0, 12),
+      permission_requests: incidentReady ? [] : draftPermissionRequests(story.summary_en, picked.map((c) => ({ title: c.title, owner: c.owner, platform: c.platform, source_url: c.source_url, posted_at: c.posted_at, use_mode: c.decision!.use_mode ?? "link_only", track: c.track, label: c.decision!.label! })), evidence),
       sources: run.sources,
       stats,
       notes,

@@ -1,4 +1,4 @@
-import { config, llmProvider } from "./config.js";
+import { config, llmProviders } from "./config.js";
 import { fetchJson, HttpError } from "./http.js";
 import type { Run } from "./trace.js";
 
@@ -17,7 +17,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class NoLlmKeyError extends Error {
   constructor() {
-    super("No LLM key configured. Set GEMINI_API_KEY (or ANTHROPIC_API_KEY) in .env");
+    super("No LLM key configured. Set GEMINI_API_KEY (and optionally ANTHROPIC_API_KEY as a fallback) in .env");
   }
 }
 
@@ -46,12 +46,8 @@ function parseJsonLoose<T>(text: string): T {
  * Strict-JSON LLM call. `schema` is a Gemini-style (OpenAPI subset) response schema; for Anthropic
  * it is embedded in the prompt. Usage is booked on the run (calls, tokens, estimated INR).
  */
-async function generateJSONInner<T>(
-  run: Run,
-  o: { purpose: string; system: string; prompt: string; schema: Record<string, unknown>; timeoutMs?: number; images?: { mime: string; data: string }[] },
-): Promise<T> {
-  const provider = llmProvider();
-  if (!provider) throw new NoLlmKeyError();
+type LlmCall = { purpose: string; system: string; prompt: string; schema: Record<string, unknown>; timeoutMs?: number; images?: { mime: string; data: string }[] };
+async function generateJSONInner<T>(run: Run, o: LlmCall, provider: "gemini" | "anthropic"): Promise<T> {
   const timeoutMs = o.timeoutMs ?? 30000;
 
   if (provider === "gemini") {
@@ -114,23 +110,42 @@ async function generateJSONInner<T>(
   return parseJsonLoose<T>(text);
 }
 
-/** Public entry: limits concurrency and, when every model in the chain is rate-limited, waits and tries the chain again (up to 2 more rounds). */
-export async function generateJSON<T>(run: Run, o: Parameters<typeof generateJSONInner>[1]): Promise<T> {
+const failoverWorthy = (e: unknown) => e instanceof HttpError && (e.kind === "rate_limited" || e.kind === "timeout" || e.kind === "network" || e.kind === "parse" || (e.status ?? 0) >= 500 || e.status === 404);
+
+/**
+ * Public entry: limits concurrency. Tries the primary provider (its whole model chain); if that is rate-limited or down and a second
+ * provider has a key, fails over to it at once instead of waiting. With a single provider, waits and retries the chain up to 2 more rounds.
+ */
+export async function generateJSON<T>(run: Run, o: LlmCall): Promise<T> {
+  const providers = llmProviders();
+  if (!providers.length) throw new NoLlmKeyError();
   await acquire();
   try {
-    for (let round = 0; ; round++) {
-      try {
-        return await generateJSONInner<T>(run, o);
-      } catch (e) {
-        if (round < 2 && e instanceof HttpError && e.kind === "rate_limited") {
-          const wait = 12000 * (round + 1);
-          run.event(o.purpose.startsWith("vision") ? "verify" : "understand", `LLM rate-limited on every model; waiting ${wait / 1000}s then retrying`);
-          await sleep(wait);
-          continue;
+    let lastErr: unknown = null;
+    for (let i = 0; i < providers.length; i++) {
+      const provider = providers[i]!;
+      const hasFallback = i < providers.length - 1;
+      for (let round = 0; ; round++) {
+        try {
+          return await generateJSONInner<T>(run, o, provider);
+        } catch (e) {
+          lastErr = e;
+          if (!hasFallback && round < 2 && e instanceof HttpError && e.kind === "rate_limited") {
+            const wait = 12000 * (round + 1);
+            run.event(o.purpose.startsWith("vision") ? "verify" : "understand", `LLM rate-limited on every model; waiting ${wait / 1000}s then retrying`);
+            await sleep(wait);
+            continue;
+          }
+          break;
         }
-        throw e;
       }
+      if (hasFallback && failoverWorthy(lastErr)) {
+        run.event(o.purpose.startsWith("vision") ? "verify" : "understand", `${provider} unavailable (${(lastErr as Error).message.slice(0, 80)}); failing over to ${providers[i + 1]}`);
+        continue;
+      }
+      throw lastErr;
     }
+    throw lastErr;
   } finally {
     release();
   }

@@ -109,6 +109,8 @@ export async function searchExa(story: Understanding): Promise<{ cands: Candidat
     { q: iq[0]?.q ?? `${story.what ?? ""} ${where}`, line: iq[0]?.line_id ?? null, extra: { includeDomains: SOCIAL_DOMAINS } },
     ...(iq[1] ? [{ q: iq[1].q, line: iq[1].line_id, extra: { includeDomains: SOCIAL_DOMAINS } }] : []),
     { q: `${story.official_bodies[0] ?? "official statement"} ${where} ${iq[0]?.q ?? ""}`.trim(), line: null, extra: { includeDomains: ["gov.in", "nic.in", "pib.gov.in"] } },
+    // Official fire-service / police / district-administration accounts (posts are 🟡 link-only; nothing is downloaded).
+    { q: `${where} fire services police district administration official update ${iq[0]?.q ?? ""}`.trim(), line: null, extra: { includeDomains: SOCIAL_DOMAINS } },
     { q: `${story.what ?? story.summary_en} ${where}`.trim(), line: null, extra: {} }, // evidence: is the incident real and reported today?
   ];
   const settled = await Promise.allSettled(jobs.map((j) => exa(j.q, startIso, j.extra).then((r) => classifyExa(r, j.q, j.line))));

@@ -8,6 +8,8 @@ import type { Candidate, Decision, Label, ReasonCode, Vision } from "./types.js"
 export const LABEL_NAME: Record<Label, string> = { green: "Free to use", blue: "Free with credit", yellow: "Needs review" };
 export const LABEL_EMOJI: Record<Label, string> = { green: "🟢", blue: "🔵", yellow: "🟡" };
 const SEVERITY: Record<Label, number> = { green: 0, blue: 1, yellow: 2 };
+export const CONTEXT_MIN_RELEVANCE = 0.6;
+export const INCIDENT_MIN_RELEVANCE = 0.3;
 
 // Case-insensitive names/phrases.
 const AGENCY_PHRASES = [
@@ -24,6 +26,12 @@ const CHANNEL_PHRASES = [
 ];
 const CHANNEL_HOSTS = ["ndtv.com", "aajtak.in", "indiatoday.in", "tv9", "republicworld.com", "zeenews.india.com", "abplive.com", "news18.com", "timesnownews.com", "indiatvnews.com", "timesofindia", "hindustantimes.com", "thehindu.com", "deccanherald.com", "indianexpress.com"];
 const BRAND_SUFFIX = /\b(pvt\.?|private|ltd\.?|limited|inc\.?|llc|corp(oration)?|gmbh|plc)\b/i;
+// Company-style names with no "Pvt/Ltd" suffix, e.g. the channel handle "firetrixengineering". Matched on the
+// lower-cased name with spaces/punctuation removed, so run-together handles are caught too.
+const BRAND_WORDS = /(engineering|engineers|industries|industrial|infra|infratech|infrastructure|technolog|enterprise|manufactur|fabricat|equipment|exports|traders|solutions|motors|automobile|constructions|builders|developers)/;
+// Promotional / commercial content (factory tours, product videos). Matched on title + description.
+const PROMO = /(\bfactory\b|manufactur|showroom|production line|\bhow (it|they|a|an|the)\b[^.]{0,40}\b(made|built|manufactured)\b|\bdealers?\b|for sale|quotation|brochure|\bpromo\b|advertisement|our products)/i;
+const squash = (s: string) => s.toLowerCase().replace(/[^a-z]/g, "");
 const GOV_OWNER = /(government|ministry|\bgovt\b|police|fire (and|&) emergency|fire services|municipal|\bbbmp\b|press information bureau|\bpib\b|\bnic\b|district administration|commissioner)/i;
 const NO_OWNER = /^(unknown|anonymous|n\/a|none|not stated|unknown author|unidentified)$/i;
 
@@ -67,7 +75,7 @@ function handleOf(u: string): string {
   }
 }
 
-function creditLine(c: Candidate, label: Label): string {
+export function creditLine(c: Candidate, label: Label): string {
   const owner = c.owner ?? "unknown";
   const lic = c.licence_raw ? (/^cc|^public|^youtube|^official/i.test(c.licence_raw) ? c.licence_raw : `CC ${c.licence_raw}`) : "licence not stated";
   const link = c.licence_url ?? c.source_url;
@@ -102,9 +110,13 @@ export function decide(c: Candidate, ctx: { incidentDate: string; incidentDateAs
   // R0c: other news channels
   const ch = matchAny(`${ownerStr} ${handle.replace(/[_-]/g, " ")}`, CHANNEL_PHRASES) ?? CHANNEL_HOSTS.find((h) => host.includes(h)) ?? null;
   if (ch && !gov) return reject("OTHER_CHANNEL", "R0c", `Owner/source is another news channel or publisher ("${ch.trim()}"). Their footage is theirs to license.`);
-  // R0d: brand-owned
-  if (!gov && ownerStr && BRAND_SUFFIX.test(ownerStr) && !GOV_OWNER.test(ownerStr)) {
-    return reject("BRAND_OWNED", "R0d", `Owner "${ownerStr}" looks like a company/brand. Brand-owned imagery is not free to reuse.`);
+  // R0d: brand-owned (company suffix, company-style words in the owner name/handle, or promotional content)
+  if (!gov && !GOV_OWNER.test(ownerStr)) {
+    const word = BRAND_WORDS.exec(squash(ownerStr))?.[1] ?? BRAND_WORDS.exec(squash(handle))?.[1] ?? null;
+    if (ownerStr && BRAND_SUFFIX.test(ownerStr)) return reject("BRAND_OWNED", "R0d", `Owner "${ownerStr}" looks like a company/brand. Brand-owned imagery is not free to reuse.`);
+    if (word) return reject("BRAND_OWNED", "R0d", `Owner "${ownerStr || handle}" looks like a company/brand (contains "${word}"). Brand-owned imagery is not free to reuse.`);
+    const promo = PROMO.exec(`${c.title} ${c.description ?? ""}`)?.[1];
+    if (promo) return reject("BRAND_OWNED", "R0d", `Looks like promotional/commercial content (matches "${promo.trim()}"). Brand-owned imagery is not free to reuse.`);
   }
   // R0e: owner must be clear (government pages are owned by the issuing body)
   if (!gov && (!ownerStr || NO_OWNER.test(ownerStr.trim()))) {
@@ -156,7 +168,10 @@ export function applyVision(c: Candidate, d: Decision, v: Vision): Decision {
   if (d.reject) return d; // already rejected, nothing to downgrade
   if (v.likely_ai) return reject("LIKELY_AI", "V1", `Vision check: shows signs of AI generation${v.note ? ` (${v.note})` : ""}. AI images cannot stand in for real footage.`);
   if (v.watermark) return reject("WATERMARK", "V2", `Vision check: visible watermark${v.watermark_text ? ` "${v.watermark_text}"` : ""}, which implies another owner.`);
-  if (!v.relevant || v.relevance < 0.25) return reject("UNRELATED", "V3", `Vision check: does not match the script (relevance ${v.relevance.toFixed(2)}${v.note ? `; ${v.note}` : ""}).`);
+  // Context visuals must clearly match the story's subject (and place); incident visuals get a slightly lower bar because
+  // official posts are often a screenshot or text card.
+  const floor = c.track === "incident" ? INCIDENT_MIN_RELEVANCE : CONTEXT_MIN_RELEVANCE;
+  if (!v.relevant || v.relevance < floor) return reject("UNRELATED", "V3", `Vision check: does not match the script closely enough (relevance ${v.relevance.toFixed(2)}, needs ${floor.toFixed(2)}${v.note ? `; ${v.note}` : ""}).`);
   // Low clarity can downgrade a label one step toward review; it can never upgrade.
   if (v.clarity <= 1 && d.label && SEVERITY[d.label] < SEVERITY.yellow) {
     return { ...d, label: "yellow", rule: `${d.rule}+V4`, reason: `${d.reason} Downgraded to Needs review: very low clarity (${v.clarity}/5).`, use_mode: "link_only", credit_line: creditLine(c, "yellow") };
